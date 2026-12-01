@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Resume D10 on the CLT after a run stopped at its time budget, then analyse.
-# Run from twinlens/ with the earlier raw_d10_clt/ in place (curves of finished prompts and
-# *_grads.pt of all prompts), so the AtP phase is skipped and only missing prompts run.
-# circuit-tracer is cloned beside twinlens/ at the commit the first run used.
+# Run or resume D10 for one transcoder set, then analyse.
+#   TC=clt|plt (default clt), MAX_MINUTES for the main phase (default 840).
+# Both phases skip prompts whose output exists: put an earlier raw_d10_<tc>/ in place (curves of
+# finished prompts, *_grads.pt of the others) to run only what is missing.
+# circuit-tracer is cloned beside twinlens/ at the commit the first CLT run used.
 set -uo pipefail
 cd "$(dirname "$0")/../.."  # twinlens/
+TC=${TC:-clt}
 CT_COMMIT=8c35dc2d45  # SpiliosDimakopoulos/circuit-tracer gradient-flow-options (PR #123)
 mkdir -p logs
-log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a logs/d10_resume.log; }
+log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "logs/d10_$TC.log"; }
 
 if [ ! -d ../circuit-tracer ]; then
   git clone -q https://github.com/SpiliosDimakopoulos/circuit-tracer.git ../circuit-tracer
@@ -24,11 +26,15 @@ if [ ! -x .venv/bin/python ]; then
 fi
 PY=.venv/bin/python
 log "setup done; $(nproc) cpus; $(free -g | awk '/Mem/{print $2}') GB; $(uname -m)"
-log "start d10_clt_main"
-$PY experiments/circuits_sweep.py --tc clt --phase main --per-family 20 --max-minutes "${MAX_MINUTES:-840}" \
-  >> logs/d10_clt_main.log 2>&1
-log "end d10_clt_main rc=$?"
-$PY experiments/analyze_d10.py 2>&1 | tee -a logs/d10_resume.log
+for phase in atp main; do
+  extra=()
+  [ "$phase" = main ] && extra=(--max-minutes "${MAX_MINUTES:-840}")
+  log "start d10_${TC}_$phase"
+  $PY experiments/circuits_sweep.py --tc "$TC" --phase "$phase" --per-family 20 "${extra[@]}" \
+    >> "logs/d10_${TC}_$phase.log" 2>&1
+  log "end d10_${TC}_$phase rc=$?"
+done
+$PY experiments/analyze_d10.py 2>&1 | tee -a "logs/d10_$TC.log"
 rc=${PIPESTATUS[0]}
 log "end analyze_d10 rc=$rc"
 exit "$rc"
