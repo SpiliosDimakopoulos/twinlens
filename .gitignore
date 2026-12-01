@@ -29,3 +29,4 @@ web/dist-static/
 web/*.tsbuildinfo
 .burst_job.sh
 out/
+experiments/results/raw_d10_*/*_grads.pt
