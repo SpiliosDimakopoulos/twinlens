@@ -78,6 +78,10 @@ Five findings:
    error has two sources: frozen derivatives, and the replacement of MLPs by transcoders. The
    replacement costs at least as much as the frozen derivatives. Fix B removes only the
    frozen derivatives.
+6. **Unfreezing does not give better circuits.** In a pre-registered test through
+   circuit-tracer itself, on Gemma-2-2B with the CLT and 60 held-out prompts, circuits ranked
+   by influence in the unfrozen graph keep slightly *less* of the model's behaviour than
+   those from today's graph. The keep-area difference is −0.033 [−0.053, −0.012] (§4.13).
 
 Effects in this study are small: only 9.0% of edits move the output by more than 0.05 nats and
 96 edits by more than 0.2 nats. The rank and sign results are the robust ones; the
@@ -710,6 +714,102 @@ Four Fix B − graph claims do not survive: sign agreement on Qwen3 and on the C
 tolerance on the CLT, and catastrophic misses on Gemma PLT, which the report did not claim.
 §4.7 and §4.10 are worded accordingly.
 
+### 4.13 Pruned circuits from unfrozen graphs
+
+The fix of §4.5 is two opt-in flags on circuit-tracer's `attribute()` (`freeze_attention`,
+`freeze_layernorm`; circuit-tracer PR #123). What a user takes from a graph is usually a pruned
+circuit, not single-edit predictions. So the question is whether circuits picked from a graph
+with the derivatives kept are more faithful. The test was pre-registered before any number
+(DECISIONS.md D10). Every graph and intervention goes through circuit-tracer itself, on the
+PR's branch (commit `8c35dc2`).
+
+**Setup.**
+- Gemma-2-2B with the 426K CLT (primary) and with the Gemma Scope PLTs.
+- Prompts: the first 20 of each external family of D9 (`ioi`, `sva`, `factual`), 60 in total.
+- The graph attributes the answer token. The metric m is its demeaned logit.
+- Three graphs per prompt:
+  - G1: today's graph, both frozen;
+  - G2: LayerNorm live;
+  - G3: both live.
+- Candidate features: the union of the three graphs' feature nodes.
+- Six rankings of the candidates:
+  - R1–R3: node influence in G1–G3;
+  - R4: |attribution patching| on the real model;
+  - R5: |activation × direct edge| in G1;
+  - R6: random.
+- keep(K) zeroes every candidate outside the top K. The score is the area under
+  F_keep(K) = (m(keep K) − m(keep 0)) / (m(all) − m(keep 0)) over log K, for K = 10 to 1,000.
+  remove(K) zeroes the top K instead.
+- Truth: circuit-tracer's `feature_intervention` with live attention (T1, primary) and with
+  its default frozen attention (T2).
+- Code: `experiments/circuits_sweep.py`, `experiments/analyze_d10.py`, block `d10` of
+  `summary.json`. Intervals are 95% bootstraps over prompts.
+
+**Result.** The answer is top-1 on all 60 prompts, and no prompt is excluded on m. Area under
+T1, CLT:
+
+| Ranking | keep-area | remove-area |
+|---|---|---|
+| R1, influence in today's graph | **0.595** [0.564, 0.624] | **0.661** [0.605, 0.727] |
+| R2, influence with LayerNorm live | 0.562 [0.531, 0.592] | 0.605 [0.557, 0.655] |
+| R3, influence with both live | 0.562 [0.526, 0.597] | 0.610 [0.560, 0.661] |
+| R4, \|attribution patching\| | 0.540 [0.506, 0.573] | 0.558 [0.494, 0.622] |
+| R5, \|activation × direct edge\| | 0.579 [0.550, 0.609] | 0.583 [0.528, 0.639] |
+| R6, random | 0.145 [0.114, 0.175] | 0.119 [0.083, 0.158] |
+
+The primary comparison, keep-area R3 − R1, is **−0.033 [−0.053, −0.012]**. Its upper bound
+is below zero, so by the pre-registered rule the result is **negative**: the circuits picked
+from the unfrozen graph are slightly *less* faithful than today's.
+
+The secondary comparisons agree:
+- remove-area, R3 − R1: −0.051 [−0.085, −0.024];
+- R2 − R1 under T2, the truth that freezes attention like the graph: keep +0.031 [−0.019,
+  0.090], remove −0.042 [−0.059, −0.026];
+- the unfrozen graph against the other rankings: R3 − R4 keep +0.022 [0.001, 0.043], and
+  R3 − R5 keep −0.017 [−0.042, 0.005].
+
+Every graph ranking is far above random. Ranking by |attribution patching| does not beat
+today's graph here, although attribution patching predicts single edits far better (§4.8).
+Zeroing hundreds of features at once is not a small edit, so a first-order score is no
+guide to which set matters jointly.
+
+**Size of the pruned graphs.** circuit-tracer's default `prune_graph(G, 0.8, 0.98)` keeps more
+of the unfrozen graph:
+- features (median per prompt): 256 → 283 → 321 for G1 → G2 → G3;
+- edges: 12,570 → 14,121 → 17,645, so G3 has 40% more than G1;
+- build time: 84 s → 89 s → 106 s.
+
+Those circuits keep about as much of the model's behaviour: mean F_keep under T1 is 0.77,
+0.75 and 0.79.
+
+**Dose (D10-B, descriptive).** Per prompt, the top 10 features of R1 and 10 random candidates
+are set one at a time to s × their clean activation. Each prediction is the change in
+activation times the feature's per-unit total effect on the target. Spearman ρ with the real
+effect, T1, 1,200 edits per s:
+
+| s | today's graph (G1) | both live (G3) | attribution patching |
+|---|---|---|---|
+| −2 | 0.44 [0.37, 0.50] | 0.09 [0.00, 0.18] | 0.47 [0.38, 0.54] |
+| 0 (ablation) | 0.30 [0.21, 0.38] | 0.19 [0.10, 0.29] | **0.74** [0.67, 0.81] |
+| 2 | −0.14 [−0.23, −0.05] | 0.24 [0.14, 0.32] | **0.83** [0.77, 0.88] |
+| 5 | −0.31 [−0.37, −0.24] | 0.29 [0.19, 0.38] | 0.50 [0.43, 0.57] |
+| 10 | −0.36 [−0.41, −0.30] | 0.31 [0.22, 0.40] | 0.35 [0.27, 0.43] |
+
+The real effects are far from linear in s. The median absolute departure from the linear
+extrapolation of the ablation effect is 0.02 at s = 2, 0.21 at s = 5 and 0.76 at s = 10. Every
+prediction here is linear in s, so it degrades away from s ≈ 0–2.
+- Attribution patching is best near the clean activation. On large effects its share within
+  tolerance falls from 76% at s = 2 to 27% at s = 10.
+- Today's graph ranks steering effects in the wrong direction for s ≥ 2.
+- The unfrozen graph stays weakly positive.
+
+So unfreezing helps in one place: large positive steering, where today's graph inverts. Even
+there, attribution patching is as good or better.
+
+**Reading.** On the CLT, keeping the derivatives does not give better circuits. It gives
+slightly worse ones, and larger pruned graphs. Together with §4.8 this closes the question PR
+#123 left open: the flags do not earn their complexity in circuit-tracer.
+
 ## 5. Limitations
 
 - **Three models, three transcoder families.** GPT-2 small with per-layer transcoders,
@@ -721,8 +821,9 @@ tolerance on the CLT, and catastrophic misses on Gemma PLT, which the report did
 - **One gradient baseline.** §4.8 compares the graph with attribution patching on GPT-2 and
   both Gemma-2-2B replacements. Integrated-gradient variants (Marks et al., 2024; Hanna et al.,
   2024) and AtP* (Kramár et al., 2024) were not run, and Qwen3 was not tested. Because the edits
-  are small, first-order attribution patching is close to the truth. Larger, behaviour-changing
-  interventions (D10-B) may show it failing.
+  are small, first-order attribution patching is close to the truth. On larger edits it does
+  degrade: on the CLT, ρ falls from 0.83 at twice the clean activation to 0.35 at ten times it
+  (§4.13).
 - **Feature → feature edges are tested only for single edits on the development prompts.**
   §4.11 measures downstream features' responses for the edits of §4.1, §4.9 and §4.10, with
   20 targets per edit. Paths through several features and the trust model were not tested on
@@ -741,8 +842,9 @@ tolerance on the CLT, and catastrophic misses on Gemma PLT, which the report did
 - **Small prompt set** (56 prompts, written by us), and only one prediction target per prompt
   (the top-1 token). The bootstrap is over prompts, so the intervals reflect this.
 - **Graphs built on Fix B are denser.** Edges then also flow through attention *scores* (QK
-  paths), not only OV paths. Effects remain additive and exact for the linear twin, but we
-  have not measured how much this increases graph size after pruning.
+  paths), not only OV paths. Effects remain additive and exact for the linear twin. After
+  circuit-tracer's default pruning, the unfrozen CLT graph keeps 25% more features and 40%
+  more edges (§4.13).
 - **The trust model is fitted to this distribution of edits** (top and random features, ablate
   and ×2). Its transfer to other edit types, such as steering with large coefficients, is untested.
 
