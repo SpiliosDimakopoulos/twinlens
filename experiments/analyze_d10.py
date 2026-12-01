@@ -214,7 +214,8 @@ def main() -> None:
         block["prune"] = prune_block(cur, gr)
         block["dose"] = dose_block(dose, rng)
         res[tc] = block
-    res["d10c"] = d10c(rng)
+    # its own generator, so D10-C's intervals do not depend on which raw folders exist
+    res["d10c"] = d10c(np.random.default_rng(SEED))
     key = f"d10{args.tag}"
     update_summary(
         {key: res}, meta={key: {"seed": SEED, "n_boot": BOOT, "unit": "prompt", "decisions": "D10"}}

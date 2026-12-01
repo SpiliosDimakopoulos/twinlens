@@ -7,6 +7,7 @@
 - External held-out prompt sets and a contrast target (DECISIONS.md D9; results pending).
 - Re-analysis of the existing sweeps (report §4.12, DECISIONS.md D10-0): graph − Fix B disagreement as a warning light, normalisation-only fix against circuit-tracer's own intervention, top-10 recall, depth CLT vs PLT, and a Holm correction (18 of 28 paired tests survive; §4.7, §4.9, §4.10 reworded).
 - `requirements.lock.txt`: exact versions behind the results, used by CI (#4).
+- D10-A on the CLT, all 60 pre-registered prompts: primary keep-area R3 − R1 (T1) −0.033 [−0.053, −0.012], **negative**. Graphs built with nothing frozen rank circuits slightly worse than today's graph. `summary.json` `d10.clt`; report section pending.
 
 ## 1.2.0 (2026-11-13)
 
