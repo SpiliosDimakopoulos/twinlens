@@ -836,8 +836,9 @@ So unfreezing helps in one place: large positive steering, where today's graph i
 or fades (PLT). Even there, attribution patching is as good or better.
 
 **Reading.** On both transcoder families, keeping the derivatives does not give better
-circuits. It gives slightly worse ones, and larger pruned graphs. Together with §4.8 this closes the question PR
-#123 left open: the flags do not earn their complexity in circuit-tracer.
+circuits. It gives slightly worse ones, and larger pruned graphs. Together with §4.8, this
+closes the question left open on circuit-tracer PR #123: the flags do not earn their
+complexity in circuit-tracer.
 
 ## 5. Limitations
 
