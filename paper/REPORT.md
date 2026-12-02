@@ -1,7 +1,7 @@
 # How far can you trust an attribution graph?
 ### Measuring, explaining, predicting and fixing the counterfactual fidelity of transcoder replacement models in GPT-2 small, Qwen3-0.6B and Gemma-2-2B
 
-*Technical report, TwinLens project, October 2026; version 1.3, November 2026. Code, data and figures: https://github.com/SpiliosDimakopoulos/twinlens*
+*Technical report, TwinLens project, October 2026; version 1.4, December 2026. Code, data and figures: https://github.com/SpiliosDimakopoulos/twinlens*
 
 > **Correction, 24 November 2026.**
 > - **What was wrong.** Versions up to 1.2 compared the graph with "attribution patching", but
@@ -81,7 +81,8 @@ Five findings:
 6. **Unfreezing does not give better circuits.** In a pre-registered test through
    circuit-tracer itself, on Gemma-2-2B with the CLT and 60 held-out prompts, circuits ranked
    by influence in the unfrozen graph keep slightly *less* of the model's behaviour than
-   those from today's graph. The keep-area difference is −0.033 [−0.053, −0.012] (§4.13).
+   those from today's graph. The keep-area difference is −0.033 [−0.053, −0.012], and −0.049
+   [−0.086, −0.015] with Gemma Scope transcoders (§4.13).
 
 Effects in this study are small: only 9.0% of edits move the output by more than 0.05 nats and
 96 edits by more than 0.2 nats. The rank and sign results are the robust ones; the
@@ -768,19 +769,40 @@ The secondary comparisons agree:
 - the unfrozen graph against the other rankings: R3 − R4 keep +0.022 [0.001, 0.043], and
   R3 − R5 keep −0.017 [−0.042, 0.005].
 
-Every graph ranking is far above random. Ranking by |attribution patching| does not beat
+**Per-layer transcoders (secondary).** With the Gemma Scope PLTs, the same comparisons point
+the same way, more strongly:
+
+| PLT, area under T1 | keep-area | remove-area |
+|---|---|---|
+| R1, influence in today's graph | **0.442** [0.380, 0.495] | **0.480** [0.412, 0.557] |
+| R3, influence with both live | 0.393 [0.344, 0.439] | 0.388 [0.304, 0.490] |
+| R3 − R1 | −0.049 [−0.086, −0.015] | −0.092 [−0.148, −0.037] |
+| R4, \|attribution patching\| | 0.319 [0.252, 0.378] | 0.345 [0.277, 0.422] |
+| R6, random | 0.067 [0.044, 0.093] | 0.061 [0.041, 0.082] |
+
+The answer is top-1 on all 60 prompts, and no prompt is excluded on m (8 are excluded on the
+logit difference).
+- Under T2 the gap widens: keep-area R3 − R1 is −0.150 [−0.233, −0.051], and R2 − R1 is
+  −0.166 [−0.247, −0.064].
+- Here the unfrozen ranking does beat |attribution patching|: R3 − R4 keep +0.074 [0.024,
+  0.125].
+
+Every graph ranking is far above random. On the CLT, ranking by |attribution patching| does not beat
 today's graph here, although attribution patching predicts single edits far better (§4.8).
 Zeroing hundreds of features at once is not a small edit, so a first-order score is no
 guide to which set matters jointly.
 
 **Size of the pruned graphs.** circuit-tracer's default `prune_graph(G, 0.8, 0.98)` keeps more
-of the unfrozen graph:
+of the unfrozen graph. On the CLT:
 - features (median per prompt): 256 → 283 → 321 for G1 → G2 → G3;
 - edges: 12,570 → 14,121 → 17,645, so G3 has 40% more than G1;
 - build time: 84 s → 89 s → 106 s.
 
 Those circuits keep about as much of the model's behaviour: mean F_keep under T1 is 0.77,
 0.75 and 0.79.
+
+The PLT graphs are far larger: 1,681 → 1,734 → 1,898 features and 0.52 M → 0.53 M → 0.61 M
+edges, so G3 has 13% more features and 18% more edges. Mean F_keep is 0.84, 0.80 and 0.82.
 
 **Dose (D10-B, descriptive).** Per prompt, the top 10 features of R1 and 10 random candidates
 are set one at a time to s × their clean activation. Each prediction is the change in
@@ -803,11 +825,18 @@ prediction here is linear in s, so it degrades away from s ≈ 0–2.
 - Today's graph ranks steering effects in the wrong direction for s ≥ 2.
 - The unfrozen graph stays weakly positive.
 
-So unfreezing helps in one place: large positive steering, where today's graph inverts. Even
-there, attribution patching is as good or better.
+With the PLTs the real effects are closer to linear: the median departure is 0.01, 0.08 and
+0.26 at s = 2, 5 and 10.
+- Attribution patching is the best predictor at every s: ρ 0.71, 0.90, 0.92, 0.65 and 0.40 for
+  s = −2 to 10.
+- Today's graph does not invert, but it falls to 0.05 [−0.04, 0.14] at s = 10. The unfrozen
+  graph stays at 0.28 [0.20, 0.35] there.
 
-**Reading.** On the CLT, keeping the derivatives does not give better circuits. It gives
-slightly worse ones, and larger pruned graphs. Together with §4.8 this closes the question PR
+So unfreezing helps in one place: large positive steering, where today's graph inverts (CLT)
+or fades (PLT). Even there, attribution patching is as good or better.
+
+**Reading.** On both transcoder families, keeping the derivatives does not give better
+circuits. It gives slightly worse ones, and larger pruned graphs. Together with §4.8 this closes the question PR
 #123 left open: the flags do not earn their complexity in circuit-tracer.
 
 ## 5. Limitations
