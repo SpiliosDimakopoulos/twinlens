@@ -164,7 +164,7 @@ starlette==1.10.0
     # via fastapi
 sympy==1.14.0
     # via torch
-tokenizers==0.23.3
+tokenizers==0.22.1
     # via
     #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
