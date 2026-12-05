@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Attribution graphs fail because of the derivatives they drop, not because they are linear | TwinLens report</title>
+<title>How far can you trust an attribution graph? | TwinLens report</title>
 <link rel="canonical" href="https://spiliosdimakopoulos.github.io/twinlens/report/">
 <!-- Google Scholar (Highwire Press) tags: let Scholar index this report and its PDF. -->
-<meta name="citation_title" content="Attribution graphs fail because of the derivatives they drop, not because they are linear">
+<meta name="citation_title" content="How far can you trust an attribution graph?">
 <meta name="citation_author" content="Dimakopoulos, Spilios">
 <meta name="citation_publication_date" content="2026/10/17">
 <meta name="citation_technical_report_institution" content="TwinLens project">
@@ -12,9 +12,9 @@
 <meta name="citation_pdf_url" content="https://spiliosdimakopoulos.github.io/twinlens/report/TwinLens_report.pdf">
 <meta name="citation_abstract_html_url" content="https://spiliosdimakopoulos.github.io/twinlens/report/">
 <meta name="citation_keywords" content="mechanistic interpretability; attribution graphs; transcoders; circuit tracing; faithfulness; GPT-2; LayerNorm; attention">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "Attribution graphs fail because of the derivatives they drop, not because they are linear", "name": "Attribution graphs fail because of the derivatives they drop, not because they are linear", "author": {"@type": "Person", "name": "Spilios Dimakopoulos"}, "datePublished": "2026-10-17", "description": "Do attribution graphs predict what a language model really does? 8,064 feature interventions on GPT-2 small: the graph's frozen LayerNorm and attention cause most errors, and keeping their Jacobians makes the linear graph match the nonlinear model. Replicated on Qwen3-0.6B and Gemma-2-2B.", "identifier": "https://doi.org/10.5281/zenodo.23437556", "url": "https://spiliosdimakopoulos.github.io/twinlens/report/", "isBasedOn": "https://github.com/SpiliosDimakopoulos/twinlens", "keywords": "mechanistic interpretability, attribution graphs, transcoders, faithfulness", "license": "https://opensource.org/licenses/MIT"}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "How far can you trust an attribution graph?", "name": "How far can you trust an attribution graph?", "author": {"@type": "Person", "name": "Spilios Dimakopoulos"}, "datePublished": "2026-10-17", "description": "Do attribution graphs predict what a language model really does? 8,064 feature interventions on GPT-2 small: the graph's frozen LayerNorm and attention cause most errors, and keeping their Jacobians makes the linear graph match the nonlinear model. Replicated on Qwen3-0.6B and Gemma-2-2B.", "identifier": "https://doi.org/10.5281/zenodo.23437556", "url": "https://spiliosdimakopoulos.github.io/twinlens/report/", "isBasedOn": "https://github.com/SpiliosDimakopoulos/twinlens", "keywords": "mechanistic interpretability, attribution graphs, transcoders, faithfulness", "license": "https://opensource.org/licenses/MIT"}</script>
 <meta property="og:type" content="article" />
-<meta property="og:title" content="Attribution graphs fail because of the derivatives they drop, not because they are linear" />
+<meta property="og:title" content="How far can you trust an attribution graph?" />
 <meta property="og:description" content="Attribution graphs drop two derivatives. Restoring them keeps the graph linear and lifts counterfactual accuracy from rho 0.20 to 0.53 on GPT-2, replicated on Qwen3-0.6B and Gemma-2-2B." />
 <meta property="og:url" content="https://spiliosdimakopoulos.github.io/twinlens/report/" />
 <meta property="og:image" content="https://spiliosdimakopoulos.github.io/twinlens/og.png" />
@@ -57,9 +57,23 @@ hr { border: none; border-top: 1px solid var(--line); margin: 28px 0; }
 </style></head>
 <body>
 <nav><a href="../">← Live demo</a><a href="TwinLens_report.pdf">PDF</a><a href="https://github.com/SpiliosDimakopoulos/twinlens">Code on GitHub</a></nav>
-<h1>Attribution graphs fail because of the derivatives they drop, not because they are linear</h1>
+<h1>How far can you trust an attribution graph?</h1>
 <h3>Measuring, explaining, predicting and fixing the counterfactual fidelity of transcoder replacement models in GPT-2 small, Qwen3-0.6B and Gemma-2-2B</h3>
-<p><em>Technical report, TwinLens project, October 2026; version 1.2, November 2026. Code, data and figures: https://github.com/SpiliosDimakopoulos/twinlens</em></p>
+<p><em>Technical report, TwinLens project, October 2026; version 1.4, December 2026. Code, data and figures: https://github.com/SpiliosDimakopoulos/twinlens</em></p>
+<blockquote>
+<p><strong>Correction, 24 November 2026.</strong>
+- <strong>What was wrong.</strong> Versions up to 1.2 compared the graph with "attribution patching", but
+  the script that computed it detached every layer's MLP output. That cut every path through
+  later MLPs, so it was not attribution patching (DECISIONS.md D10, deviation;
+  <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/tests/test_atp.py"><code>tests/test_atp.py</code></a>).
+- <strong>What changes.</strong> With the correct gradient, attribution patching predicts the edits far
+  better than any graph level on all three models: ρ 0.95 on GPT-2 (not 0.38), 0.96 on
+  Gemma-2-2B with Gemma Scope transcoders (not 0.31), and 0.95 with the CLT (not 0.39). The
+  claim that Fix B beats or ties attribution patching is withdrawn.
+- <strong>What was recomputed.</strong> §4.8–4.10 and §4.12 are recomputed with the corrected gradient.
+- <strong>Title.</strong> The previous title, "Attribution graphs fail because of the derivatives they
+  drop, not because they are linear", is withdrawn as well (§4.8).</p>
+</blockquote>
 <hr />
 <h2>Abstract</h2>
 <p>Attribution graphs explain a language model's computation through an interpretable
@@ -93,8 +107,9 @@ unfreezing one more component of the real model, and then measure it on the real
 </ul>
 <p>The fix replicates on a second, architecturally different model, Qwen3-0.6B (§4.7): the
 paired improvement in ρ is +0.12 [0.05, 0.20] and catastrophic misses fall from 3.0% to
-0.8%. The gain is smaller than on GPT-2, on 16 prompts, with every paired interval
-excluding zero (uncorrected for multiple metrics). It replicates again on Gemma-2-2B with
+0.8%. The gain is smaller than on GPT-2, on 16 prompts. After a Holm correction over the
+28 paired tests of §4.12, the gains in ρ, within tolerance and catastrophic misses survive;
+the gain in sign agreement does not. It replicates again on Gemma-2-2B with
 Gemma Scope transcoders (§4.9): 17,472 edits on all 26 layers, ρ 0.21 → 0.36, paired
 Δρ +0.15 [0.12, 0.18].
 4. <strong>Failures of today's graph can be anticipated without running the real model.</strong> A logistic
@@ -107,12 +122,26 @@ graph (0.94). Among the top attribution edges with a noticeable effect, the grap
 on the edges the trust model clears, and 22% on those it flags.</p>
 </li>
 <li>
-<p><strong>The fixed graph beats a gradient through the real model.</strong> Attribution patching, one
-    backward pass through GPT-2 itself with nothing frozen, reaches ρ = 0.38 and 77% sign
-    agreement on the same edits. Fix B is better on both: Δρ +0.15 [0.11, 0.19] and +9 pp
-    [4, 14] in sign agreement, with the same error size (§4.8). On Gemma-2-2B the margin is
-    smaller but still excludes zero: Δρ +0.05 [0.03, 0.08], +8 pp [4, 11] in sign agreement
-    (§4.9).</p>
+<p><strong>A gradient through the real model predicts these edits far better than any graph.</strong>
+    Attribution patching is one backward pass through the model itself. On the same edits it
+    reaches:</p>
+<ul>
+<li>ρ = 0.95 on GPT-2, against 0.20 for today's graph and 0.53 for Fix B;</li>
+<li>0.96 on Gemma-2-2B with per-layer transcoders, against 0.21 and 0.36;</li>
+<li>0.95 with the cross-layer transcoder that circuit-tracer uses, against 0.27 and 0.40
+    (§4.8).</li>
+</ul>
+<p>Sign agreement is 96–99%, and it names 82–85% of each prompt's ten most important edited
+features, against 40–57% for the graph (§4.12). With LayerNorm scales and attention
+patterns detached, the same gradient falls to 0.52–0.53 on every model. So the graph's
+error has two sources: frozen derivatives, and the replacement of MLPs by transcoders. The
+replacement costs at least as much as the frozen derivatives. Fix B removes only the
+frozen derivatives.
+6. <strong>Unfreezing does not give better circuits.</strong> In a pre-registered test through
+circuit-tracer itself, on Gemma-2-2B with the CLT and 60 held-out prompts, circuits ranked
+by influence in the unfrozen graph keep slightly <em>less</em> of the model's behaviour than
+those from today's graph. The keep-area difference is −0.033 [−0.053, −0.012], and −0.049
+[−0.086, −0.015] with Gemma Scope transcoders (§4.13).</p>
 </li>
 </ol>
 <p>Effects in this study are small: only 9.0% of edits move the output by more than 0.05 nats and
@@ -599,8 +628,9 @@ live-norm/live-attention twin to within 5% on a 1% edit.</p>
 <li><strong>Qwen3-0.6B:</strong> Δρ +0.12 [0.05, 0.20]; Δ sign agreement +9 pp [2, 17]; Δ within tolerance
     (big) +10 pp [3, 18]; Δ catastrophic -2.2 pp [-3.7, -0.8].</li>
 </ul>
-<p>All intervals exclude zero, with no correction for the four metrics and only 16 prompt
-clusters on Qwen3. The gain points the same way on every metric, but it is smaller than on
+<p>All intervals exclude zero, but there are only 16 prompt clusters on Qwen3, and after a Holm
+correction over the 28 paired tests of §4.12 the gain in sign agreement (p = 0.01) no longer
+counts; ρ, within tolerance and catastrophic misses do. The gain points the same way on every metric, but it is smaller than on
 GPT-2. One possible reason is that this transcoder family has a larger reconstruction error,
 which no Jacobian can repair; we have not tested this.</p>
 <p>Fix B also does less against the "no change" baseline here. On big edits (n = 326) it is
@@ -610,12 +640,15 @@ predicted effects, but their size is still often wrong. We also cannot say wheth
 fix matches the nonlinear twin on Qwen3, because that twin was not run. The gain is also
 not uniform across task families: it is largest on induction, syntax, sentiment and IOI, and
 roughly flat on code and narrative.</p>
-<h3>4.8 Is Fix B more than a backward pass? Attribution patching on the real model</h3>
+<h3>4.8 A gradient through the real model, and where the graph's error comes from</h3>
 <p>Attribution patching estimates an edit's effect with one gradient through the real model:
 Δlog p ≈ ∂log p/∂mlp_out[l, p] · (a′ − a) W_dec[f] (Syed et al., 2024; Kramár et al., 2024).
-LayerNorm and attention are differentiated, not frozen, and the MLPs are the real ones, so it
-has every derivative Fix B restores and more. We computed it for all 8,064 edits
-(<a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/atp_baseline.py"><code>experiments/atp_baseline.py</code></a>, <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/analyze_atp.py"><code>experiments/analyze_atp.py</code></a>):</p>
+LayerNorm and attention are differentiated, and the MLPs are the real ones. The real edit adds
+exactly (a′ − a) W_dec[f] to <code>mlp_out[l, p]</code>, so attribution patching is the first-order
+expansion of the ground truth itself. We computed it for all 8,064 edits, plus three variants
+pre-registered in DECISIONS.md D10-C: the gradient through the LayerNorm scales detached, the
+gradient through the attention patterns detached, and both. Code:
+<code>experiments/atp_baseline.py --detach</code>, <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/analyze_atp.py"><code>experiments/analyze_atp.py</code></a>.</p>
 <table>
 <thead>
 <tr>
@@ -624,7 +657,6 @@ has every derivative Fix B restores and more. We computed it for all 8,064 edits
 <th>sign agree (big)</th>
 <th>within tol (big)</th>
 <th>catastrophic</th>
-<th>mean err</th>
 </tr>
 </thead>
 <tbody>
@@ -634,15 +666,6 @@ has every derivative Fix B restores and more. We computed it for all 8,064 edits
 <td>66.5%</td>
 <td>54.2%</td>
 <td>2.2%</td>
-<td>0.113</td>
-</tr>
-<tr>
-<td>Attribution patching (real GPT-2)</td>
-<td>0.38 [0.34, 0.42]</td>
-<td>76.5%</td>
-<td>77.0%</td>
-<td>0.1%</td>
-<td>0.019</td>
 </tr>
 <tr>
 <td>Fix B</td>
@@ -650,17 +673,125 @@ has every derivative Fix B restores and more. We computed it for all 8,064 edits
 <td>85.7%</td>
 <td>80.1%</td>
 <td>0.0%</td>
-<td>0.019</td>
+</tr>
+<tr>
+<td>Attribution patching (real GPT-2)</td>
+<td><strong>0.95 [0.94, 0.95]</strong></td>
+<td><strong>96.4%</strong></td>
+<td><strong>94.4%</strong></td>
+<td>0.0%</td>
+</tr>
+<tr>
+<td>… LayerNorm scales detached</td>
+<td>0.67 [0.63, 0.70]</td>
+<td>86.4%</td>
+<td>83.0%</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td>… attention patterns detached</td>
+<td>0.61 [0.54, 0.67]</td>
+<td>84.5%</td>
+<td>84.6%</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td>… both detached</td>
+<td>0.53 [0.47, 0.59]</td>
+<td>80.7%</td>
+<td>78.3%</td>
+<td>0.2%</td>
 </tr>
 </tbody>
 </table>
-<p>Paired on the same edits, Fix B − attribution patching is Δρ +0.15 [0.11, 0.19] and +9 pp
-[4, 14] in sign agreement; within tolerance (+3 pp [−2, 8]), catastrophic misses and mean error
-are indistinguishable. A gradient through the real model avoids the frozen graph's large
-errors, but it ranks and signs effects worse than the linear twin with the two Jacobians. One
-reading is that the twin's first-order expansion is taken through sparse transcoder features
-with fixed ReLU gates, which behave more linearly under a feature-sized edit than the real
-GELU MLPs do; we have not tested this explanation.</p>
+<p><strong>Fix B against attribution patching.</strong> Paired on the same edits, Fix B − attribution patching
+is:</p>
+<ul>
+<li>Δρ −0.42 [−0.46, −0.38];</li>
+<li>−11 pp [−14, −7] in sign agreement;</li>
+<li>−14 pp [−19, −10] within tolerance.</li>
+</ul>
+<p>The same holds on both Gemma-2-2B replacements (ρ with the real effect, 95% intervals over
+prompts):</p>
+<table>
+<thead>
+<tr>
+<th>predictor</th>
+<th>GPT-2 (PLT)</th>
+<th>Gemma-2-2B (PLT)</th>
+<th>Gemma-2-2B (CLT 426K)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Graph today</td>
+<td>0.20</td>
+<td>0.21</td>
+<td>0.27</td>
+</tr>
+<tr>
+<td>Fix B</td>
+<td>0.53</td>
+<td>0.36</td>
+<td>0.40</td>
+</tr>
+<tr>
+<td>Attribution patching</td>
+<td><strong>0.95</strong> [0.94, 0.95]</td>
+<td><strong>0.96</strong> [0.95, 0.96]</td>
+<td><strong>0.95</strong> [0.94, 0.95]</td>
+</tr>
+<tr>
+<td>… LayerNorm scales detached</td>
+<td>0.67</td>
+<td>0.65</td>
+<td>0.62</td>
+</tr>
+<tr>
+<td>… attention patterns detached</td>
+<td>0.61</td>
+<td>0.76</td>
+<td>0.78</td>
+</tr>
+<tr>
+<td>… both detached</td>
+<td>0.53</td>
+<td>0.53</td>
+<td>0.52</td>
+</tr>
+<tr>
+<td>Fix B − attribution patching</td>
+<td>−0.42 [−0.46, −0.38]</td>
+<td>−0.60 [−0.63, −0.57]</td>
+<td>−0.55 [−0.57, −0.52]</td>
+</tr>
+<tr>
+<td>Fix B − (both detached)</td>
+<td>−0.00 [−0.07, 0.07]</td>
+<td>−0.17 [−0.22, −0.12]</td>
+<td>−0.12 [−0.15, −0.08]</td>
+</tr>
+</tbody>
+</table>
+<p>The edits are small enough that the real model responds almost linearly, so a first-order
+predictor through the real model gets nearly everything right.</p>
+<p><strong>Two sources of error.</strong></p>
+<ol>
+<li><strong>Frozen derivatives.</strong> Detaching the LayerNorm scales and attention patterns in the
+    real-model gradient takes ρ from 0.95 to 0.52–0.53 on every model.</li>
+<li><strong>The replacement.</strong> Keeping those derivatives but propagating through transcoders, with
+    frozen gates and error terms, instead of through the real MLPs, takes ρ from 0.95 to 0.53
+    on GPT-2 and to 0.36–0.40 on Gemma (Fix B).</li>
+</ol>
+<p>With both, ρ is 0.20–0.27, which is today's graph. The replacement costs as much as the frozen
+derivatives on GPT-2 and more on Gemma: there Fix B is below the detached gradient by 0.12 to
+0.17.</p>
+<p>Fix B removes the first source. The second is a property of the transcoders, and no change to
+how the graph is differentiated can repair it.</p>
+<p>On the CLT, attribution patching also predicts circuit-tracer's frozen-attention intervention
+well (ρ 0.78, sign agreement 95%), though it is a first-order expansion of the live model.</p>
+<p>Versions up to 1.2 reported ρ 0.38 here, from a truncated gradient (see the correction at the
+top).</p>
 <h3>4.9 A third model: Gemma-2-2B</h3>
 <p>We ported the twin to Gemma-2-2B (<a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/twinlens/core/gemma2.py"><code>twinlens/core/gemma2.py</code></a>, DECISIONS.md D4) with the Gemma
 Scope 16k-feature JumpReLU transcoders and circuit-tracer's per-layer L0 choice. Gemma adds
@@ -731,18 +862,17 @@ model (<code>experiments/atp_baseline.py --model gemma2</code>).</p>
 </tr>
 <tr>
 <td>Attribution patching (real Gemma)</td>
-<td>0.31 [0.27, 0.34]</td>
-<td>79.9%</td>
-<td>85.2%</td>
+<td>0.96 [0.95, 0.96]</td>
+<td>98.6%</td>
+<td>97.3%</td>
 <td>0.01%</td>
-<td>0.011</td>
+<td>0.002</td>
 </tr>
 </tbody>
 </table>
 <p>Paired, Fix B − graph today is Δρ +0.15 [0.12, 0.18], +10 pp [7, 14] in sign agreement and
-+11 pp [8, 14] within tolerance on big edits. Fix B − attribution patching is Δρ +0.05
-[0.03, 0.08], +8 pp [4, 11] in sign agreement and +4 pp [1, 8] within tolerance; catastrophic
-misses and mean error are indistinguishable. The gain holds in every task family: ρ rises on
++11 pp [8, 14] within tolerance on big edits. Attribution patching is far better than both
+(Fix B − attribution patching: Δρ −0.60 [−0.63, −0.57]; §4.8). The gain over today's graph holds in every task family: ρ rises on
 all eight, most on IOI (0.12 → 0.34), syntax (0.19 → 0.38) and narrative (0.28 → 0.45), least
 on code (0.31 → 0.38).</p>
 <p>Three caveats. First, catastrophic misses are almost absent on Gemma at every level (at most 4
@@ -753,18 +883,549 @@ replacement twin is much <em>worse</em> than Fix B (ρ 0.23 against 0.36, mean e
 larger). A plausible reason is the weak splice recovery above: running the transcoders live at
 every downstream layer compounds their reconstruction error, while the linear twin only uses
 them through gates and Jacobians at the clean point. We have not tested this.</p>
+<h3>4.10 Cross-layer transcoders: the graphs circuit-tracer builds today</h3>
+<p>Current circuit tracing uses cross-layer transcoders (CLTs): a feature read at layer l writes a
+separate vector into the MLP output of every layer l′ ≥ l (Ameisen et al., 2025). We extended
+the twin to CLTs with one code path, in which a per-layer transcoder is the special case of a
+decoder that writes only to its own layer (<code>CrossLayerTranscoderSet</code>, DECISIONS.md D5), and ran
+it with the public 426K-feature CLT for Gemma-2-2B (<code>mntss/clt-gemma-2-2b-426k</code>: 26 × 16,384
+ReLU features, reading the raw <code>resid_mid</code> and writing <code>mlp_out</code>). The twin's conventions follow
+circuit-tracer's graph: the target is the demeaned logit, the final softcap is off and BOS
+features are zero. On three prompts (factual, IOI, induction; 2,047 to 8,226 active features), the twin's feature → logit effects equal the edges of circuit-tracer's own graph built with the same CLT (<a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/clt_parity.py"><code>experiments/clt_parity.py</code></a>): Pearson r &gt; 0.9999999 on every prompt, largest absolute difference 9 × 10⁻⁵ on edges up to 3.9. The only features circuit-tracer lists that the twin does not are layer-25 features at earlier positions, whose edge is exactly zero on both sides. So the numbers below are about the graph circuit-tracer builds, not about a reimplementation of it.</p>
+<p>The analysis and the decision rule were fixed before the sweep ran (DECISIONS.md D7,
+<a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/analyze_clt.py"><code>experiments/analyze_clt.py</code></a>). Edits were chosen as for §4.9: 17,466 edits on the 56 prompts
+(six fewer than §4.9 because of selection ties in three prompts). The nonlinear replacement
+twin was not run, because it needs a full encode of all 426K features per run. In the real
+model an edit adds Δa · W_dec[l→l′][f] to every downstream <code>mlp_out[l′]</code> and everything else is
+recomputed live; circuit-tracer's default intervention, which freezes attention patterns, is
+reported as a second ground truth.</p>
+<table>
+<thead>
+<tr>
+<th>Level (CLT)</th>
+<th>ρ [95% CI]</th>
+<th>sign agree (big)</th>
+<th>within tol (big)</th>
+<th>catastrophic</th>
+<th>mean err</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Direct edges</td>
+<td>0.28 [0.24, 0.31]</td>
+<td>73.4%</td>
+<td>77.8%</td>
+<td>0.01%</td>
+<td>0.015</td>
+</tr>
+<tr>
+<td>Graph today</td>
+<td>0.27 [0.24, 0.30]</td>
+<td>74.6%</td>
+<td>68.3%</td>
+<td>0.29%</td>
+<td>0.025</td>
+</tr>
+<tr>
+<td>Fix A</td>
+<td>0.33 [0.30, 0.36]</td>
+<td>74.0%</td>
+<td>70.5%</td>
+<td>0.18%</td>
+<td>0.021</td>
+</tr>
+<tr>
+<td>Fix B</td>
+<td>0.40 [0.37, 0.42]</td>
+<td>79.0%</td>
+<td>74.5%</td>
+<td>0.13%</td>
+<td>0.019</td>
+</tr>
+<tr>
+<td>Attribution patching (real Gemma)</td>
+<td>0.95 [0.94, 0.95]</td>
+<td>96.7%</td>
+<td>95.1%</td>
+<td>0.03%</td>
+<td>0.004</td>
+</tr>
+</tbody>
+</table>
+<p>Paired, Fix B − graph today is Δρ +0.13 [0.10, 0.16], +4 pp [1, 8] in sign agreement and
++6 pp [1, 11] within tolerance on big edits (n = 1,198); it also has fewer catastrophic misses
+(−0.2 pp [−0.3, −0.1]). After the Holm correction of §4.12 only the gains in ρ and in
+catastrophic misses survive; those in sign agreement (p = 0.04) and within tolerance (p = 0.01)
+do not. The pre-registered gate came out <strong>A</strong>: the interval of Δρ is above
+zero, and the CLT graph without the fix ranks effects worse than the per-layer graph with it
+(ρ(CLT linear) − ρ(PLT Fix B) = −0.09 [−0.12, −0.05] on the same prompts). Cross-layer
+transcoders do help on their own: the plain CLT graph has ρ 0.27 against 0.21 for the per-layer
+graph (§4.9), and Fix B on the CLT reaches 0.40 against 0.36. The gain holds in every task
+family (most on IOI, 0.14 → 0.33, and arithmetic, 0.25 → 0.44; least on narrative,
+0.42 → 0.47) and grows with depth: by edited layer, Fix B's ρ rises from 0.15–0.35 in layers
+0–11 to 0.59–0.83 in layers 20–25, where it is highest of all levels at the last layer.</p>
+<p>Attribution patching on the real model ranks far better than every graph level on the CLT
+too:</p>
+<ul>
+<li>Fix B − attribution patching is Δρ −0.55 [−0.57, −0.52];</li>
+<li>−18 pp [−20, −15] in sign agreement;</li>
+<li>−21 pp [−25, −17] within tolerance.</li>
+</ul>
+<p>Against circuit-tracer's frozen-attention ground truth, which agrees with the fully live one at
+ρ 0.80, Fix B's margin over the plain graph shrinks to Δρ +0.05 [0.02, 0.08] and Fix A ranks
+best (ρ 0.41 against 0.39 for Fix B): part of what Fix B restores is the attention response
+that this ground truth removes by construction.</p>
+<h3>4.11 Feature → feature edges</h3>
+<p>Sections 4.1 to 4.10 test only what a feature does to the output. An attribution graph also
+asserts edges between features: "feature A moves feature B by w". We tested those edges on the
+same edits (DECISIONS.md D8, fixed before any edge number; <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/twinlens/fidelity/edges.py"><code>twinlens/fidelity/edges.py</code></a>,
+<a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/edge_sweep.py"><code>experiments/edge_sweep.py</code></a>, <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/analyze_edges.py"><code>experiments/analyze_edges.py</code></a>). For each edit at (l, p, f) the
+targets are downstream features (l′ &gt; l, p′ ≥ p, active on the clean prompt): the 10 with the
+largest predicted change according to the graph, and 10 drawn at random from the rest, so that
+the test does not only cover what the graph itself selects. The prediction of a level is the
+change of the target's pre-activation inside that twin, which for the plain linear twin is
+exactly the graph's edge weight times Δa. The truth is the target's activation when its
+transcoder reads the residual stream of the real model after the edit. All numbers are 95%
+cluster bootstraps over the 56 prompts.</p>
+<table>
+<thead>
+<tr>
+<th>Model (transcoders)</th>
+<th>pairs</th>
+<th>ρ graph today</th>
+<th>ρ Fix B</th>
+<th>Δρ Fix B − graph</th>
+<th>sign agree, graph → Fix B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPT-2 small (PLT)</td>
+<td>98,560</td>
+<td>0.45 [0.43, 0.47]</td>
+<td>0.68 [0.66, 0.69]</td>
+<td>+0.23 [0.21, 0.24]</td>
+<td>76.3% → 86.9%</td>
+</tr>
+<tr>
+<td>Gemma-2-2B (PLT)</td>
+<td>336,000</td>
+<td>0.49 [0.47, 0.51]</td>
+<td>0.57 [0.56, 0.59]</td>
+<td>+0.08 [0.08, 0.09]</td>
+<td>88.0% → 89.8%</td>
+</tr>
+<tr>
+<td>Gemma-2-2B (CLT 426K)</td>
+<td>315,658</td>
+<td>0.61 [0.59, 0.62]</td>
+<td>0.65 [0.64, 0.67]</td>
+<td>+0.04 [0.04, 0.05]</td>
+<td>84.2% → 86.2%</td>
+</tr>
+</tbody>
+</table>
+<p>Sign agreement is measured on targets that really move (|Δact| &gt; 0.1 · act₀).</p>
+<p><img alt="Feature-to-feature edges" src="figures/F9_edges.png" /></p>
+<p>Three things stand out. First, the graph's internal edges are more faithful than its
+feature → output effects. Without the fix the graph ranks the change of downstream features
+at ρ 0.45, 0.49 and 0.61, against 0.20, 0.21 and 0.27 for the change of the output on the
+same edits (§4.5, §4.9, §4.10). Second, fidelity falls with the number of layers between the
+two features, as for the output (§4.3): one layer apart, Fix B predicts the ranking almost
+perfectly on all three models (ρ 0.99, 0.99 and 1.00; graph today 0.81, 0.92 and 0.94), while
+eight or more layers apart ρ is 0.39, 0.25 and 0.47 (graph today 0.17, 0.21 and 0.43). At one
+layer distance most of Fix B's remaining squared error comes from targets that switch off in
+the real model, which no linear prediction can follow. That is between 2.6% and 3.5% of the
+targets. Third, Fix B helps inside the graph on every model: the interval of Δρ lies above
+zero in every distance bin and for both target groups. The gain is largest on GPT-2 and on
+random targets (+0.31 [0.29, 0.32] on GPT-2, +0.16 on Gemma PLT, +0.10 on Gemma CLT), and it
+is smaller than at the output on both Gemma models.</p>
+<p>Against circuit-tracer's frozen-attention intervention as ground truth, the picture changes
+on the CLT. There, Fix B's gain over today's graph disappears (Δρ −0.01 [−0.01, −0.00]), and
+keeping only the LayerNorm Jacobian ranks best (ρ 0.67 against 0.66 for the plain graph). On
+the per-layer transcoders the gain shrinks but stays (+0.06 [0.05, 0.07] on Gemma, +0.16
+[0.14, 0.18] on GPT-2). As for the output (§4.10), what Fix B adds on the CLT is the response
+of attention, which this ground truth removes by construction. So for the question that
+circuit-tracer's intervention asks, the edges of today's CLT graph are already about as good
+as the fix makes them; read as statements about the model with live attention, they miss part
+of the effect.</p>
+<h3>4.12 Re-analysis: what the existing sweeps say about use</h3>
+<p>No new runs. This section re-reads the sweeps of §4.1–4.11 with questions fixed before any number
+was computed (DECISIONS.md D10-0, <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/analyze_reanalysis.py"><code>experiments/analyze_reanalysis.py</code></a>, block <code>reanalysis</code> of
+<code>summary.json</code>; 95% cluster bootstraps over prompts).</p>
+<p><strong>Disagreement as a warning light.</strong> Even where Fix B is not the better predictor, the gap
+between today's graph and Fix B tells a user <em>which</em> of today's predictions to distrust. On big
+edits, |graph − Fix B| separates the graph's misses from its hits better than the size of the
+graph's own prediction, the best simple signal of §4.6:</p>
+<p>| Model | AUROC, |graph − Fix B| | AUROC, |graph| | paired difference |
+|---|---|---|---|
+| GPT-2 small (PLT) | 0.95 [0.92, 0.97] | 0.87 [0.82, 0.92] | +0.08 [0.03, 0.12] |
+| Qwen3-0.6B (PLT) | 0.81 [0.72, 0.88] | 0.78 [0.69, 0.85] | +0.04 [−0.08, 0.13] |
+| Gemma-2-2B (PLT) | 0.83 [0.79, 0.88] | 0.73 [0.67, 0.80] | +0.10 [0.03, 0.18] |
+| Gemma-2-2B (CLT 426K) | 0.80 [0.77, 0.83] | 0.72 [0.68, 0.76] | +0.08 [0.03, 0.13] |</p>
+<p>By the pre-registered reading (AUROC ≥ 0.80 and a paired interval above zero) this is a use on
+GPT-2, Gemma PLT and, only just, the CLT; not on Qwen3.</p>
+<p><strong>Normalisation alone, against circuit-tracer's own intervention.</strong> circuit-tracer's default
+<code>feature_intervention</code> freezes attention patterns but keeps LayerNorm live, while its graph
+freezes both. Against that intervention, keeping only the normalisation Jacobian (Fix A) helps
+on the CLT at the output, Δρ +0.07 [0.04, 0.10] (0.35 → 0.41), and on its edges, though barely,
++0.010 [0.009, 0.011] (0.665 → 0.675); Fix B helps less at the output (+0.05 [0.01, 0.08]) and
+hurts on the edges (−0.008 [−0.012, −0.004]). On per-layer transcoders Fix A also beats Fix B
+on edges against this truth (GPT-2 +0.22 vs +0.17, Gemma +0.07 vs +0.06 over the plain graph).</p>
+<p><strong>Where something happens.</strong> On big edits only, which are almost all top-selected features
+(random features rarely move the output: 11 to 33 big edits per model):</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>ρ graph</th>
+<th>ρ Fix B</th>
+<th>ρ AtP</th>
+<th>within tol: graph / Fix B / AtP / "no change"</th>
+<th>clipped mean error: graph / AtP / "no change"</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPT-2</td>
+<td>0.24</td>
+<td>0.66</td>
+<td>0.89</td>
+<td>54% / 80% / 94% / 75%</td>
+<td>0.65 / 0.04 / 0.13</td>
+</tr>
+<tr>
+<td>Qwen3</td>
+<td>0.62</td>
+<td>0.78</td>
+<td>–</td>
+<td>52% / 62% / – / 59%</td>
+<td>0.47 / – / 0.21</td>
+</tr>
+<tr>
+<td>Gemma PLT</td>
+<td>0.65</td>
+<td>0.79</td>
+<td>0.94</td>
+<td>79% / 90% / 97% / 80%</td>
+<td>0.09 / 0.03 / 0.12</td>
+</tr>
+<tr>
+<td>Gemma CLT</td>
+<td>0.53</td>
+<td>0.55</td>
+<td>0.90</td>
+<td>68% / 75% / 95% / 68%</td>
+<td>0.17 / 0.04 / 0.14</td>
+</tr>
+</tbody>
+</table>
+<p>On the CLT, today's graph is no closer than "no change" on big edits, and its clipped mean error
+is larger.</p>
+<p>A user typically asks which features matter most for a prompt. Per prompt, among the
+ablations, the share of the 10 features with the largest predicted effect that are among the 10
+with the largest real effect (chance 0.14 on GPT-2 and Qwen3, 0.06 on Gemma):</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>graph</th>
+<th>Fix B</th>
+<th>AtP</th>
+<th>Fix B − graph</th>
+<th>Fix B − AtP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPT-2</td>
+<td>0.57</td>
+<td>0.64</td>
+<td>0.85</td>
+<td>+0.07 [0.03, 0.11]</td>
+<td>−0.21 [−0.26, −0.17]</td>
+</tr>
+<tr>
+<td>Qwen3</td>
+<td>0.40</td>
+<td>0.50</td>
+<td>–</td>
+<td>+0.10 [0.04, 0.18]</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Gemma PLT</td>
+<td>0.40</td>
+<td>0.56</td>
+<td>0.84</td>
+<td>+0.16 [0.12, 0.20]</td>
+<td>−0.28 [−0.33, −0.24]</td>
+</tr>
+<tr>
+<td>Gemma CLT</td>
+<td>0.52</td>
+<td>0.59</td>
+<td>0.82</td>
+<td>+0.06 [0.02, 0.11]</td>
+<td>−0.24 [−0.28, −0.20]</td>
+</tr>
+</tbody>
+</table>
+<p>So today's graph names about half of the ten most important edited features. Fix B adds 6–16
+points. One backward pass through the real model names more than four in five. The pool is the edited features (top by direct effect plus random), not every active feature.</p>
+<p><strong>Depth, CLT against PLT.</strong> Lange et al. (2026) argue that CLTs rewrite deep circuits as shallow
+ones. On Gemma-2-2B, the plain CLT graph predicts better than the plain PLT graph for edits in
+layers 0–19 (by +0.09 to +0.18 in ρ per bin, all intervals above zero), but worse in layers
+20–25 (0.42 against 0.52, −0.10 [−0.15, −0.04]); with Fix B that last gap closes (−0.03
+[−0.08, 0.02]). Our data do not show the CLT graph being less predictive in early layers.</p>
+<p><strong>Multiple comparisons.</strong> The family is every paired difference behind a headline claim: Fix B −
+graph on four models and Fix B − attribution patching on three, four metrics each, 28 tests.
+With the corrected gradient, 22 survive a Holm correction at 0.05, including:</p>
+<ul>
+<li>every gain in ρ over today's graph;</li>
+<li>every Fix B − attribution-patching difference in ρ, sign agreement and within tolerance, all
+    in favour of attribution patching.</li>
+</ul>
+<p>Four Fix B − graph claims do not survive: sign agreement on Qwen3 and on the CLT, within
+tolerance on the CLT, and catastrophic misses on Gemma PLT, which the report did not claim.
+§4.7 and §4.10 are worded accordingly.</p>
+<h3>4.13 Pruned circuits from unfrozen graphs</h3>
+<p>The fix of §4.5 is two opt-in flags on circuit-tracer's <code>attribute()</code> (<code>freeze_attention</code>,
+<code>freeze_layernorm</code>; circuit-tracer PR #123). What a user takes from a graph is usually a pruned
+circuit, not single-edit predictions. So the question is whether circuits picked from a graph
+with the derivatives kept are more faithful. The test was pre-registered before any number
+(DECISIONS.md D10). Every graph and intervention goes through circuit-tracer itself, on the
+PR's branch (commit <code>8c35dc2</code>).</p>
+<p><strong>Setup.</strong></p>
+<ul>
+<li>Gemma-2-2B with the 426K CLT (primary) and with the Gemma Scope PLTs.</li>
+<li>Prompts: the first 20 of each external family of D9 (<code>ioi</code>, <code>sva</code>, <code>factual</code>), 60 in total.</li>
+<li>The graph attributes the answer token. The metric m is its demeaned logit.</li>
+<li>Three graphs per prompt:<ul>
+<li>G1: today's graph, both frozen;</li>
+<li>G2: LayerNorm live;</li>
+<li>G3: both live.</li>
+</ul>
+</li>
+<li>Candidate features: the union of the three graphs' feature nodes.</li>
+<li>Six rankings of the candidates:<ul>
+<li>R1–R3: node influence in G1–G3;</li>
+<li>R4: |attribution patching| on the real model;</li>
+<li>R5: |activation × direct edge| in G1;</li>
+<li>R6: random.</li>
+</ul>
+</li>
+<li>keep(K) zeroes every candidate outside the top K. The score is the area under
+    F_keep(K) = (m(keep K) − m(keep 0)) / (m(all) − m(keep 0)) over log K, for K = 10 to 1,000.
+    remove(K) zeroes the top K instead.</li>
+<li>Truth: circuit-tracer's <code>feature_intervention</code> with live attention (T1, primary) and with
+    its default frozen attention (T2).</li>
+<li>Code: <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/circuits_sweep.py"><code>experiments/circuits_sweep.py</code></a>, <a href="https://github.com/SpiliosDimakopoulos/twinlens/blob/main/experiments/analyze_d10.py"><code>experiments/analyze_d10.py</code></a>, block <code>d10</code> of
+    <code>summary.json</code>. Intervals are 95% bootstraps over prompts.</li>
+</ul>
+<p><strong>Result.</strong> The answer is top-1 on all 60 prompts, and no prompt is excluded on m. Area under
+T1, CLT:</p>
+<table>
+<thead>
+<tr>
+<th>Ranking</th>
+<th>keep-area</th>
+<th>remove-area</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R1, influence in today's graph</td>
+<td><strong>0.595</strong> [0.564, 0.624]</td>
+<td><strong>0.661</strong> [0.605, 0.727]</td>
+</tr>
+<tr>
+<td>R2, influence with LayerNorm live</td>
+<td>0.562 [0.531, 0.592]</td>
+<td>0.605 [0.557, 0.655]</td>
+</tr>
+<tr>
+<td>R3, influence with both live</td>
+<td>0.562 [0.526, 0.597]</td>
+<td>0.610 [0.560, 0.661]</td>
+</tr>
+<tr>
+<td>R4, |attribution patching|</td>
+<td>0.540 [0.506, 0.573]</td>
+<td>0.558 [0.494, 0.622]</td>
+</tr>
+<tr>
+<td>R5, |activation × direct edge|</td>
+<td>0.579 [0.550, 0.609]</td>
+<td>0.583 [0.528, 0.639]</td>
+</tr>
+<tr>
+<td>R6, random</td>
+<td>0.145 [0.114, 0.175]</td>
+<td>0.119 [0.083, 0.158]</td>
+</tr>
+</tbody>
+</table>
+<p>The primary comparison, keep-area R3 − R1, is <strong>−0.033 [−0.053, −0.012]</strong>. Its upper bound
+is below zero, so by the pre-registered rule the result is <strong>negative</strong>: the circuits picked
+from the unfrozen graph are slightly <em>less</em> faithful than today's.</p>
+<p>The secondary comparisons agree:</p>
+<ul>
+<li>remove-area, R3 − R1: −0.051 [−0.085, −0.024];</li>
+<li>R2 − R1 under T2, the truth that freezes attention like the graph: keep +0.031 [−0.019,
+    0.090], remove −0.042 [−0.059, −0.026];</li>
+<li>the unfrozen graph against the other rankings: R3 − R4 keep +0.022 [0.001, 0.043], and
+    R3 − R5 keep −0.017 [−0.042, 0.005].</li>
+</ul>
+<p><strong>Per-layer transcoders (secondary).</strong> With the Gemma Scope PLTs, the same comparisons point
+the same way, more strongly:</p>
+<table>
+<thead>
+<tr>
+<th>PLT, area under T1</th>
+<th>keep-area</th>
+<th>remove-area</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R1, influence in today's graph</td>
+<td><strong>0.442</strong> [0.380, 0.495]</td>
+<td><strong>0.480</strong> [0.412, 0.557]</td>
+</tr>
+<tr>
+<td>R3, influence with both live</td>
+<td>0.393 [0.344, 0.439]</td>
+<td>0.388 [0.304, 0.490]</td>
+</tr>
+<tr>
+<td>R3 − R1</td>
+<td>−0.049 [−0.086, −0.015]</td>
+<td>−0.092 [−0.148, −0.037]</td>
+</tr>
+<tr>
+<td>R4, |attribution patching|</td>
+<td>0.319 [0.252, 0.378]</td>
+<td>0.345 [0.277, 0.422]</td>
+</tr>
+<tr>
+<td>R6, random</td>
+<td>0.067 [0.044, 0.093]</td>
+<td>0.061 [0.041, 0.082]</td>
+</tr>
+</tbody>
+</table>
+<p>The answer is top-1 on all 60 prompts, and no prompt is excluded on m (8 are excluded on the
+logit difference).</p>
+<ul>
+<li>Under T2 the gap widens: keep-area R3 − R1 is −0.150 [−0.233, −0.051], and R2 − R1 is
+    −0.166 [−0.247, −0.064].</li>
+<li>Here the unfrozen ranking does beat |attribution patching|: R3 − R4 keep +0.074 [0.024,
+    0.125].</li>
+</ul>
+<p>Every graph ranking is far above random. On the CLT, ranking by |attribution patching| does not beat
+today's graph here, although attribution patching predicts single edits far better (§4.8).
+Zeroing hundreds of features at once is not a small edit, so a first-order score is no
+guide to which set matters jointly.</p>
+<p><strong>Size of the pruned graphs.</strong> circuit-tracer's default <code>prune_graph(G, 0.8, 0.98)</code> keeps more
+of the unfrozen graph. On the CLT:</p>
+<ul>
+<li>features (median per prompt): 256 → 283 → 321 for G1 → G2 → G3;</li>
+<li>edges: 12,570 → 14,121 → 17,645, so G3 has 40% more than G1;</li>
+<li>build time: 84 s → 89 s → 106 s.</li>
+</ul>
+<p>Those circuits keep about as much of the model's behaviour: mean F_keep under T1 is 0.77,
+0.75 and 0.79.</p>
+<p>The PLT graphs are far larger: 1,681 → 1,734 → 1,898 features and 0.52 M → 0.53 M → 0.61 M
+edges, so G3 has 13% more features and 18% more edges. Mean F_keep is 0.84, 0.80 and 0.82.</p>
+<p><strong>Dose (D10-B, descriptive).</strong> Per prompt, the top 10 features of R1 and 10 random candidates
+are set one at a time to s × their clean activation. Each prediction is the change in
+activation times the feature's per-unit total effect on the target. Spearman ρ with the real
+effect, T1, 1,200 edits per s:</p>
+<table>
+<thead>
+<tr>
+<th>s</th>
+<th>today's graph (G1)</th>
+<th>both live (G3)</th>
+<th>attribution patching</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>−2</td>
+<td>0.44 [0.37, 0.50]</td>
+<td>0.09 [0.00, 0.18]</td>
+<td>0.47 [0.38, 0.54]</td>
+</tr>
+<tr>
+<td>0 (ablation)</td>
+<td>0.30 [0.21, 0.38]</td>
+<td>0.19 [0.10, 0.29]</td>
+<td><strong>0.74</strong> [0.67, 0.81]</td>
+</tr>
+<tr>
+<td>2</td>
+<td>−0.14 [−0.23, −0.05]</td>
+<td>0.24 [0.14, 0.32]</td>
+<td><strong>0.83</strong> [0.77, 0.88]</td>
+</tr>
+<tr>
+<td>5</td>
+<td>−0.31 [−0.37, −0.24]</td>
+<td>0.29 [0.19, 0.38]</td>
+<td>0.50 [0.43, 0.57]</td>
+</tr>
+<tr>
+<td>10</td>
+<td>−0.36 [−0.41, −0.30]</td>
+<td>0.31 [0.22, 0.40]</td>
+<td>0.35 [0.27, 0.43]</td>
+</tr>
+</tbody>
+</table>
+<p>The real effects are far from linear in s. The median absolute departure from the linear
+extrapolation of the ablation effect is 0.02 at s = 2, 0.21 at s = 5 and 0.76 at s = 10. Every
+prediction here is linear in s, so it degrades away from s ≈ 0–2.</p>
+<ul>
+<li>Attribution patching is best near the clean activation. On large effects its share within
+    tolerance falls from 76% at s = 2 to 27% at s = 10.</li>
+<li>Today's graph ranks steering effects in the wrong direction for s ≥ 2.</li>
+<li>The unfrozen graph stays weakly positive.</li>
+</ul>
+<p>With the PLTs the real effects are closer to linear: the median departure is 0.01, 0.08 and
+0.26 at s = 2, 5 and 10.</p>
+<ul>
+<li>Attribution patching is the best predictor at every s: ρ 0.71, 0.90, 0.92, 0.65 and 0.40 for
+    s = −2 to 10.</li>
+<li>Today's graph does not invert, but it falls to 0.05 [−0.04, 0.14] at s = 10. The unfrozen
+    graph stays at 0.28 [0.20, 0.35] there.</li>
+</ul>
+<p>So unfreezing helps in one place: large positive steering, where today's graph inverts (CLT)
+or fades (PLT). Even there, attribution patching is as good or better.</p>
+<p><strong>Reading.</strong> On both transcoder families, keeping the derivatives does not give better
+circuits. It gives slightly worse ones, and larger pruned graphs. Together with §4.8, this
+closes the question left open on circuit-tracer PR #123: the flags do not earn their
+complexity in circuit-tracer.</p>
 <h2>5. Limitations</h2>
 <ul>
 <li><strong>Three models, three transcoder families.</strong> GPT-2 small with per-layer transcoders,
     Qwen3-0.6B with <code>circuit-tracer</code> transcoders, where we covered only the upper 18 layers and
     far fewer edits (§4.7), and Gemma-2-2B with Gemma Scope transcoders whose splice recovery is
-    uneven across layers (§4.9). Models beyond 2B parameters and cross-layer transcoders, which
-    the current circuit-tracing work uses, remain untested.</li>
-<li><strong>One gradient baseline.</strong> §4.8 and §4.9 compare Fix B with attribution patching on GPT-2
-    and Gemma-2-2B. Integrated-gradient variants (Marks et al., 2024; Hanna et al., 2024) and
-    AtP* (Kramár et al., 2024) were not run, and the comparison was not repeated on Qwen3.</li>
-<li><strong>Only feature-to-output effects are tested.</strong> A graph also asserts feature-to-feature
-    edges; we never measure an intermediate feature's response to an edit.</li>
+    uneven across layers (§4.9). Cross-layer transcoders were tested on one model only
+    (Gemma-2-2B with the 426K CLT, §4.10), without the nonlinear replacement twin. Models beyond
+    2B parameters remain untested.</li>
+<li><strong>One gradient baseline.</strong> §4.8 compares the graph with attribution patching on GPT-2 and
+    both Gemma-2-2B replacements. Integrated-gradient variants (Marks et al., 2024; Hanna et al.,
+    2024) and AtP* (Kramár et al., 2024) were not run, and Qwen3 was not tested. Because the edits
+    are small, first-order attribution patching is close to the truth. On larger edits it does
+    degrade: on the CLT, ρ falls from 0.83 at twice the clean activation to 0.35 at ten times it
+    (§4.13).</li>
+<li><strong>Feature → feature edges are tested only for single edits on the development prompts.</strong>
+    §4.11 measures downstream features' responses for the edits of §4.1, §4.9 and §4.10, with
+    20 targets per edit. Paths through several features and the trust model were not tested on
+    edges.</li>
 <li><strong>Effects are small and early layers dominate the failures.</strong> See §3 and §4.1: few edits
     move the output by more than 0.2 nats, and three quarters of the catastrophic misses are
     layer-0 edits. Results for large, behaviour-changing interventions are not established.</li>
@@ -779,8 +1440,9 @@ them through gates and Jacobians at the clean point. We have not tested this.</p
 <li><strong>Small prompt set</strong> (56 prompts, written by us), and only one prediction target per prompt
     (the top-1 token). The bootstrap is over prompts, so the intervals reflect this.</li>
 <li><strong>Graphs built on Fix B are denser.</strong> Edges then also flow through attention <em>scores</em> (QK
-    paths), not only OV paths. Effects remain additive and exact for the linear twin, but we
-    have not measured how much this increases graph size after pruning.</li>
+    paths), not only OV paths. Effects remain additive and exact for the linear twin. After
+    circuit-tracer's default pruning, the unfrozen CLT graph keeps 25% more features and 40%
+    more edges (§4.13).</li>
 <li><strong>The trust model is fitted to this distribution of edits</strong> (top and random features, ablate
     and ×2). Its transfer to other edit types, such as steering with large coefficients, is untested.</li>
 </ul>
@@ -808,8 +1470,9 @@ through the pattern.</li>
     treatment). Kramár et al. identify softmax saturation as a failure mode of first-order
     estimates through attention. Keeping these derivatives is therefore not new outside
     replacement-model graphs; our point is that the graph setting can have them too without
-    losing linearity, and that on these edits the resulting linear graph predicts effects better
-    than attribution patching does (§4.8).</li>
+    losing linearity. On these edits attribution patching through the real model still predicts
+    far better than the fixed graph (§4.8): the rest of the graph's error is in the
+    transcoders.</li>
 <li><strong>Faithfulness of replacement models.</strong> Ameisen et al. report that perturbation agreement
     decays with depth and suspect the frozen normalisation denominators. Our contributions:<ul>
 <li>decomposing that error into frozen-LN, frozen-attention and transcoder components, on a
@@ -857,6 +1520,9 @@ latency figures in the README come from <code>make bench</code>.</p>
     Interactions.</em> Transformer Circuits Thread.</li>
 <li>Kramár, J., Lieberum, T., Shah, R., &amp; Nanda, N. (2024). <em>AtP*: An efficient and scalable
     method for localizing LLM behaviour to components.</em> arXiv:2403.00745.</li>
+<li>Lange, G., RGRGRG, Dearstyne, K., &amp; Maher, K. (2026). <em>Cross-Layer Transcoders are incentivized
+    to learn Unfaithful Circuits.</em> LessWrong, 2 February 2026.
+    https://www.lesswrong.com/posts/6CS2NDmoLCFcEJMor/</li>
 <li>Lindsey, J., et al. (2025). <em>On the Biology of a Large Language Model.</em> Transformer Circuits
     Thread.</li>
 <li>Marks, S., Rager, C., Michaud, E. J., Belinkov, Y., Bau, D., &amp; Mueller, A. (2024). <em>Sparse

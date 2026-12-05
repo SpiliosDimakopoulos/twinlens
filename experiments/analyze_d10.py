@@ -1,20 +1,24 @@
 """Analysis of D10 (pre-registered in DECISIONS.md D10 before any number).
 
-    python experiments/analyze_d10.py [--tag _pilot]
+    python experiments/analyze_d10.py [--tag _pilot] [--per-family 20] [--allow-partial]
 
 Reads ``results/raw_d10_{clt,plt}<tag>/`` (circuits_sweep.py) and the attribution-patching files
 of D10-C, and adds ``d10<tag>`` to results/summary.json. Intervals: 95% bootstrap over prompts,
-seed 0, 1000 resamples.
+seed 0, 1000 resamples. A raw folder missing any of the first ``--per-family`` prompts of each
+family stops the analysis, since D10 fixes its verdict on the full set; ``--allow-partial``
+writes the block anyway, marked ``partial`` with the missing prompts and no verdict.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 
 import numpy as np
 import pandas as pd
 from analyze_reanalysis import arrays, boot, load, output_metrics, prompt_groups, rho
-from common import RESULTS, update_summary
+from common import RESULTS, ROOT, update_summary
 
 from twinlens.fidelity.metrics import BIG, within_tol
 
@@ -163,9 +167,21 @@ def d10c(rng) -> dict:
     return out
 
 
+def expected_pids(per_family: int) -> list[str]:
+    """The prompt ids circuits_sweep.py runs with ``--per-family``, in its order."""
+    data = json.loads((ROOT / "experiments" / "prompts_external_gemma2.json").read_text("utf-8"))
+    return [
+        f"{fam}-{i:02d}"
+        for fam, block in data["families"].items()
+        for i in range(min(per_family, len(block["prompts"])))
+    ]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", default="")
+    ap.add_argument("--per-family", type=int, default=20, help="as in circuits_sweep.py")
+    ap.add_argument("--allow-partial", action="store_true", help="write a run missing prompts")
     args = ap.parse_args()
     rng = np.random.default_rng(SEED)
     res: dict = {}
@@ -173,6 +189,13 @@ def main() -> None:
         raw = RESULTS / f"raw_d10_{tc}{args.tag}"
         if not raw.exists():
             continue
+        done = {f.name.removesuffix("_curves.parquet") for f in raw.glob("*_curves.parquet")}
+        missing = [p for p in expected_pids(args.per_family) if p not in done]
+        if missing and not args.allow_partial:
+            sys.exit(
+                f"{raw.name}: {len(missing)} of the pre-registered prompts have no results "
+                f"({', '.join(missing)}). Resume circuits_sweep.py, or pass --allow-partial."
+            )
         cur = pd.concat([pd.read_parquet(f) for f in sorted(raw.glob("*_curves.parquet"))])
         dose = pd.concat([pd.read_parquet(f) for f in sorted(raw.glob("*_dose.parquet"))])
         gr = pd.concat([pd.read_parquet(f) for f in sorted(raw.glob("*_graphs.parquet"))])
@@ -184,11 +207,15 @@ def main() -> None:
             a, n_bad = areas(cur, key)
             block[f"areas_{key}"] = {t: paired_block(a, t, rng) for t in ("T1", "T2")}
             block[f"excluded_{key}"] = n_bad
-        block["verdict_primary"] = verdict(block["areas_m"]["T1"]) if tc == "clt" else None
+        primary = tc == "clt" and not missing
+        block["verdict_primary"] = verdict(block["areas_m"]["T1"]) if primary else None
+        if missing:
+            block["partial"] = {"missing": missing}
         block["prune"] = prune_block(cur, gr)
         block["dose"] = dose_block(dose, rng)
         res[tc] = block
-    res["d10c"] = d10c(rng)
+    # its own generator, so D10-C's intervals do not depend on which raw folders exist
+    res["d10c"] = d10c(np.random.default_rng(SEED))
     key = f"d10{args.tag}"
     update_summary(
         {key: res}, meta={key: {"seed": SEED, "n_boot": BOOT, "unit": "prompt", "decisions": "D10"}}
