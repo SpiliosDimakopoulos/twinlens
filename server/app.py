@@ -48,6 +48,7 @@ from .state import LOCK, ROOT, get_trust, get_twin, model_session  # noqa: F401
 
 MAX_TOKENS = 48
 GEN_EXTRA = 40  # max tokens the WebSocket may generate
+WS_FIRST_MESSAGE_S = 30  # an idle socket that never sends its request is closed
 DEV_ORIGIN = "http://localhost:5173"  # Vite dev server
 # Browsers do not apply CORS to WebSockets, so the WS check also admits the origins that serve
 # the built app itself (same-origin); CORS only needs the cross-origin dev server.
@@ -365,7 +366,9 @@ def _parse_request(msg) -> tuple[str, int] | None:
     if not isinstance(msg, dict):
         return None
     prompt, n = msg.get("prompt"), msg.get("max_new_tokens", 20)
-    if not isinstance(prompt, str) or not prompt or not isinstance(n, int):
+    if not isinstance(prompt, str) or not prompt:
+        return None
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:  # bool is an int subclass
         return None
     return prompt, n
 
@@ -379,7 +382,18 @@ async def generate(ws: WebSocket) -> None:
         return
     await ws.accept()
     try:
-        parsed = _parse_request(await ws.receive_json())
+        try:
+            raw = await asyncio.wait_for(ws.receive_text(), WS_FIRST_MESSAGE_S)
+        except TimeoutError:
+            await ws.close(code=1008)
+            return
+        except KeyError:  # a binary frame has no "text"
+            raw = None
+        try:
+            msg = json.loads(raw) if raw is not None else None
+        except ValueError:
+            msg = None
+        parsed = _parse_request(msg)
         if parsed is None:
             await _reject(ws, _WS_USAGE)
             return

@@ -1,7 +1,7 @@
 services:
   twinlens:
     build: .
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]  # local only; a public deployment needs its own ingress
     volumes: ["twinlens-cache:/cache"]
     restart: unless-stopped
 volumes:
