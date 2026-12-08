@@ -4,10 +4,11 @@
 
 **Do attribution graphs predict what a language model actually does?** An attribution graph
 explains a prediction with arrows: "this internal feature pushes the answer up by this much".
-TwinLens tests those arrows. For each one it switches the feature off in GPT-2 and compares the
+TwinLens tests those arrows. For each one it switches the feature off (and, separately, doubles
+it) in GPT-2 and compares the
 graph's predicted effect with the real one.
 
-On 8,064 such edits the graph is often wrong, sometimes in the opposite direction. Most of the
+On 8,064 such edits (4,032 switch-offs, 4,032 doublings) the graph is often wrong, sometimes in the opposite direction. Most of the
 error comes from two parts of the model that the graph holds fixed, LayerNorm and attention.
 Adding their first-order response back keeps the graph linear and raises its rank agreement
 with GPT-2 from ρ = 0.20 to 0.53. The result replicates on Qwen3-0.6B and on Gemma-2-2B, the
@@ -16,7 +17,7 @@ model used by the public circuit-tracer demos.
 ![IOI: the attribution graph predicts the edit lowers log p(Mary) by 8.1; GPT-2 actually raises it by 0.23; the graph with the fix predicts +0.32](docs/screenshots/hero.png)
 
 *In the IOI prompt above, today's attribution graph predicts that switching off one feature
-lowers the probability of "Mary" by 8.1 nats. GPT-2 actually raises it by 0.23. The same linear
+lowers log p("Mary") by 8.1 nats. GPT-2 actually raises it by 0.23. The same linear
 graph with the two derivatives restored predicts +0.32.*
 
 ## Try it
@@ -73,21 +74,23 @@ From 8,064 edits on GPT-2 small (56 prompts, 8 task families). Full write-up:
 > model, from a script that cut every path through later MLPs. The corrected gradient predicts
 > far better than any graph. See the note at the top of the report.
 
-- **Why the graph fails.** Frozen LayerNorm causes most of the error and nearly all large
+- **Why the graph fails.** Frozen LayerNorm causes most of the error (88% of the clipped mean
+  error when LayerNorm is unfrozen first; 70–96% depending on the clip) and nearly all large
   misses, almost all of them for edits in the first three layers. Frozen attention causes most
-  of the ranking error.
+  of the remaining ranking error (ρ 0.31 → 0.52 once LayerNorm is live).
 - **The fix.** Keeping the LayerNorm and attention-softmax Jacobians gives a graph that is still
   linear and matches the nonlinear twin. A plain gradient through the real model (attribution patching) still
   predicts far better (ρ 0.95). The rest of the graph's error comes from the transcoders, not
   from the derivatives. On Qwen3-0.6B the gain
-  over today's graph is smaller but holds on every metric (Δρ +0.12 [0.05, 0.20]). IOI prompts
-  go from ρ 0.01 to 0.59.
+  over today's graph is smaller but points the same way on every metric (Δρ +0.12 [0.05, 0.20]);
+  the sign-agreement gain does not survive the multiple-comparison correction. On GPT-2, IOI
+  prompts go from ρ 0.01 to 0.59.
 - **Third model.** On Gemma-2-2B with Gemma Scope transcoders (17,472 edits, all 26 layers) the
   fix raises ρ from 0.21 to 0.36 (Δρ +0.15 [0.12, 0.18]) and right-direction agreement from 77%
-  to 87%. Attribution patching through the real model again predicts far better (ρ 0.96 with these transcoders, 0.95 with the cross-layer transcoder circuit-tracer uses). Report §4.8–4.10.
+  to 87%. Attribution patching through the real model again predicts far better (ρ 0.96 with these transcoders, 0.94 with the cross-layer transcoder circuit-tracer uses). Report §4.8–4.10.
 - **Spotting bad predictions.** A logistic model over nine signals from the unedited run flags
   failures with AUROC 0.84 on edits that move the answer. Disagreement between today's graph
-  and the fixed graph is an even better warning (0.94).
+  and the fixed graph is an even better warning (0.95).
 - **Upstream.** The fix is proposed to the open-source
   [circuit-tracer](https://github.com/decoderesearch/circuit-tracer) library as opt-in flags
   ([PR #123](https://github.com/decoderesearch/circuit-tracer/pull/123), under review).
@@ -100,9 +103,11 @@ From 8,064 edits on GPT-2 small (56 prompts, 8 task families). Full write-up:
 
 - Three small models (GPT-2 small; Qwen3-0.6B, upper 18 layers only; Gemma-2-2B) and per-layer
   transcoders.
-  Cross-layer transcoders, used by the current circuit-tracing work, are untested.
+  Cross-layer transcoders (used by the current circuit-tracing work) are tested on Gemma-2-2B
+  only, without the nonlinear replacement twin.
 - 56 short prompts written by the author; one prediction target per prompt.
-- Only feature-to-output effects are measured, not feature-to-feature edges.
+- Feature-to-feature edges are tested for single edits only, and pruned circuits only on
+  Gemma-2-2B with 60 prompts (report §4.11, §4.13).
 - Most edits change the answer very little; the rank and sign results are the robust ones.
 
 Details and the remaining caveats are in §5 of the [report](https://spiliosdimakopoulos.github.io/twinlens/report/).
@@ -156,7 +161,7 @@ paper/         the technical report
 
 ```bibtex
 @techreport{dimakopoulos2026twinlens,
-  title       = {Attribution graphs fail because of the derivatives they drop, not because they are linear},
+  title       = {How far can you trust an attribution graph?},
   author      = {Dimakopoulos, Spilios},
   year        = {2026},
   institution = {TwinLens project},

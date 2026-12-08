@@ -80,4 +80,4 @@ Prompts were written by the author. Interventions move the feature's decoder dir
 
 ## Citation
 
-Dimakopoulos, S. (2026). *Attribution graphs fail because of the derivatives they drop, not because they are linear.* TwinLens technical report. https://doi.org/10.5281/zenodo.23437556
+Dimakopoulos, S. (2026). *How far can you trust an attribution graph?* TwinLens technical report. https://doi.org/10.5281/zenodo.23437556
