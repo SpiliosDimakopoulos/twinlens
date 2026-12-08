@@ -37,16 +37,20 @@ def test_trust_predict_is_a_stable_sigmoid(z):
 
 
 class _Resp:
-    def __init__(self, status: int, body: bytes):
+    def __init__(self, status: int, body: bytes, content_range: str | None = None):
         self.status, self.body = status, body
+        self.headers = {"Content-Range": content_range} if content_range else {}
 
     def read(self) -> bytes:
         return self.body
 
 
 def test_ranged_body_checks_status_and_length():
-    assert _ranged_body(_Resp(206, b"abcd"), 4) == b"abcd"
+    assert _ranged_body(_Resp(206, b"abcd", "bytes 8-11/100"), 8, 12) == b"abcd"
+    assert _ranged_body(_Resp(206, b"abcd"), 8, 12) == b"abcd"  # header absent: length only
     with pytest.raises(OSError, match="not honoured"):
-        _ranged_body(_Resp(200, b"abcd"), 4)
+        _ranged_body(_Resp(200, b"abcd"), 8, 12)
     with pytest.raises(OSError, match="expected 4"):
-        _ranged_body(_Resp(206, b"abc"), 4)
+        _ranged_body(_Resp(206, b"abc"), 8, 12)
+    with pytest.raises(OSError, match="expected 8-11"):
+        _ranged_body(_Resp(206, b"abcd", "bytes 0-3/100"), 8, 12)

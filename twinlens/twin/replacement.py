@@ -530,31 +530,40 @@ class Twin:
         ``per_cell`` caps how many features one (layer, position) cell may contribute, so a
         display shows the circuit across tokens instead of one crowded cell.
         """
-        rows = []
-        for l, eff in self.feature_effects(trace, token).items():
-            # Every active feature is a candidate: a per-layer top-k cut before the ``per_cell``
-            # cap could leave fewer than ``top`` rows while eligible features remain.
-            for p, f in (trace.acts[l] > 0).nonzero().tolist():
-                rows.append(
-                    {
-                        "layer": l,
-                        "pos": p,
-                        "feature": f,
-                        "activation": trace.acts[l][p, f].item(),
-                        "effect": eff[p, f].item(),
-                    }
-                )
-        rows.sort(key=lambda r: -abs(r["effect"]))
-        if per_cell is not None:
-            seen: dict[tuple[int, int], int] = {}
-            kept = []
-            for r in rows:
-                cell = (r["layer"], r["pos"])
-                if seen.get(cell, 0) < per_cell:
-                    seen[cell] = seen.get(cell, 0) + 1
-                    kept.append(r)
-            rows = kept
-        return rows[:top]
+        # Every active feature is a candidate: a per-layer top-k cut before the ``per_cell`` cap
+        # could leave fewer than ``top`` rows while eligible features remain. Candidates are
+        # ranked as tensors; only the selected rows become dicts.
+        layer, pos, feat, act, eff = [], [], [], [], []
+        for l, e in self.feature_effects(trace, token).items():
+            idx = (trace.acts[l] > 0).nonzero()
+            layer.append(torch.full((len(idx),), l))
+            pos.append(idx[:, 0])
+            feat.append(idx[:, 1])
+            act.append(trace.acts[l][idx[:, 0], idx[:, 1]])
+            eff.append(e[idx[:, 0], idx[:, 1]])
+        if not layer:
+            return []
+        layer, pos, feat = (torch.cat(x).tolist() for x in (layer, pos, feat))
+        act, eff = torch.cat(act), torch.cat(eff)
+        rows: list[dict] = []
+        seen: dict[tuple[int, int], int] = {}
+        for i in eff.abs().argsort(descending=True, stable=True).tolist():
+            if len(rows) == top:
+                break
+            cell = (layer[i], pos[i])
+            if per_cell is not None and seen.get(cell, 0) >= per_cell:
+                continue
+            seen[cell] = seen.get(cell, 0) + 1
+            rows.append(
+                {
+                    "layer": layer[i],
+                    "pos": pos[i],
+                    "feature": feat[i],
+                    "activation": act[i].item(),
+                    "effect": eff[i].item(),
+                }
+            )
+        return rows
 
     def _leaf_forward(self, trace: CleanTrace, target_fn):
         m = self.model
