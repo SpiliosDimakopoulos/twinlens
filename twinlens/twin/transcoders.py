@@ -84,11 +84,16 @@ DOWNLOAD_CHUNK = 32 << 20  # bytes per range request for whole-tensor downloads
 ENCODE_CHUNK = 16384  # features per matmul when streaming the BF16 encoder
 
 
-def _ranged_body(response, n: int) -> bytes:
-    """The body of a ranged GET, checked: a server that ignores ``Range`` answers 200 with the
-    whole file, and a short read would be cached as if it were the requested slice."""
+def _ranged_body(response, start: int, end: int) -> bytes:
+    """The body of a ranged GET of bytes [start, end), checked: a server that ignores ``Range``
+    answers 200 with the whole file, and a short or shifted read would be cached as if it were
+    the requested slice."""
     if response.status != 206:
         raise OSError(f"range request not honoured (HTTP {response.status})")
+    got = (response.headers.get("Content-Range") or "").split(" ")[-1].split("/")[0]
+    if got and got != f"{start}-{end - 1}":
+        raise OSError(f"range read returned bytes {got}, expected {start}-{end - 1}")
+    n = end - start
     data = response.read()
     if len(data) != n:
         raise OSError(f"range read returned {len(data)} bytes, expected {n}")
@@ -125,7 +130,7 @@ class RemoteRowTranscoder:
         for attempt in range(HTTP_ATTEMPTS - 1):
             try:
                 with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-                    return _ranged_body(r, end - start)
+                    return _ranged_body(r, start, end)
             except urllib.error.HTTPError as e:  # 429: back off as the Hub asks
                 if e.code not in RETRY_CODES:
                     raise
@@ -134,7 +139,7 @@ class RemoteRowTranscoder:
                 time.sleep(2**attempt)
         # Last attempt: let any error propagate.
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-            return _ranged_body(r, end - start)
+            return _ranged_body(r, start, end)
 
     def _header(self):
         path = self.dir / "header.json"
