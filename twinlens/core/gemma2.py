@@ -141,7 +141,8 @@ class Gemma2(Qwen3):
     def from_files(
         cls, weights: str | Path, cfg: GemmaConfig, tokenizer: Tokenizer | None = None
     ) -> Gemma2:
-        """Build from a local safetensors file (F32 or BF16) with HF parameter names."""
+        """Build from a local F32 safetensors file with HF parameter names. The forward pass
+        runs in F32, so convert a BF16 checkpoint first with ``weights.convert_to_f32``."""
         return cls(MmapSafetensors(weights), cfg, tokenizer)
 
     @classmethod
