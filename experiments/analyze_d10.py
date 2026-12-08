@@ -18,7 +18,7 @@ import sys
 import numpy as np
 import pandas as pd
 from analyze_reanalysis import arrays, boot, load, output_metrics, prompt_groups, rho
-from common import RESULTS, ROOT, update_summary
+from common import RESULTS, ROOT, check_edit_keys, update_summary
 
 from twinlens.fidelity.metrics import BIG, within_tol
 
@@ -69,7 +69,8 @@ def paired_block(a: pd.DataFrame, truth: str, rng) -> dict:
         for x, y in PAIRS:
             for m in ("keep", "remove"):
                 if f"{m}/{x}" in vals and f"{m}/{y}" in vals:
-                    out[f"{m}/{x}-{y}"] = out[f"{m}/{x}"] - out[f"{m}/{y}"]
+                    d = vals[f"{m}/{x}"][idx] - vals[f"{m}/{y}"][idx]  # same prompts
+                    out[f"{m}/{x}-{y}"] = float(np.nanmean(d))
         return out
 
     return boot([np.array([i]) for i in range(len(pids))], fn, rng, BOOT) | {"n_prompts": len(pids)}
@@ -77,6 +78,8 @@ def paired_block(a: pd.DataFrame, truth: str, rng) -> dict:
 
 def verdict(block: dict) -> str:
     mean, lo, hi, _ = block["keep/R3-R1"]
+    if not np.isfinite([mean, lo, hi]).all():
+        return "undefined"
     if lo > 0 and mean >= POSITIVE_MEAN:
         return "positive"
     if hi < 0:
@@ -147,7 +150,9 @@ def d10c(rng) -> dict:
             continue
         df, _ = load(model)
         for col, f in variants.items():
-            df[f"{col}_dlogp"] = pd.read_parquet(RESULTS / f).atp_dlogp.to_numpy()
+            a = pd.read_parquet(RESULTS / f)
+            check_edit_keys(df, a, f)
+            df[f"{col}_dlogp"] = a.atp_dlogp.to_numpy()
         lv = ["linear", "linear_fulljac", *variants]
         c = arrays(df, lv)
 

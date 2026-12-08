@@ -28,7 +28,7 @@ EDIT_KEY = ("prompt_id", "layer", "pos", "feature", "kind")
 
 
 def _replace_atomically(path: Path, write) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         write(tmp)
         os.replace(tmp, path)
@@ -39,6 +39,17 @@ def _replace_atomically(path: Path, write) -> None:
 def write_parquet(df: pd.DataFrame, path: Path) -> None:
     """``df.to_parquet(path)`` via a temp file + rename, so a crash never leaves a partial file."""
     _replace_atomically(Path(path), df.to_parquet)
+
+
+def json_safe(o):
+    """``o`` with non-finite floats as None, so summary.json stays strict JSON."""
+    if isinstance(o, float | np.floating):
+        return float(o) if np.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: json_safe(v) for k, v in o.items()}
+    if isinstance(o, list | tuple):
+        return [json_safe(v) for v in o]
+    return o
 
 
 def update_summary(
@@ -53,7 +64,7 @@ def update_summary(
     summary.update(sections)
     if meta:
         summary["meta"] = {**summary.get("meta", {}), **meta}
-    text = json.dumps(summary, indent=2, default=float)
+    text = json.dumps(json_safe(summary), indent=2, default=float, allow_nan=False)
     _replace_atomically(path, lambda p: p.write_text(text))
     return summary
 

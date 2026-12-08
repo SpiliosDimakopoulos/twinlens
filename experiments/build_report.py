@@ -8,6 +8,7 @@ that page by ``web/scripts/report-pdf.mjs``.
 
 from __future__ import annotations
 
+import html as htmllib
 import json
 import re
 import shutil
@@ -104,6 +105,7 @@ def main() -> None:
     )
     body = markdown.markdown(md, extensions=["tables", "fenced_code", "sane_lists"])
     title = re.search(r"^# (.+)$", md, re.M).group(1)
+    title_h = htmllib.escape(title, quote=True)
     ld = {
         "@context": "https://schema.org",
         "@type": "ScholarlyArticle",
@@ -122,10 +124,10 @@ def main() -> None:
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} | TwinLens report</title>
+<title>{title_h} | TwinLens report</title>
 <link rel="canonical" href="{SITE}report/">
 <!-- Google Scholar (Highwire Press) tags: let Scholar index this report and its PDF. -->
-<meta name="citation_title" content="{title}">
+<meta name="citation_title" content="{title_h}">
 <meta name="citation_author" content="Dimakopoulos, Spilios">
 <meta name="citation_publication_date" content="2026/10/17">
 <meta name="citation_technical_report_institution" content="TwinLens project">
@@ -135,7 +137,7 @@ def main() -> None:
 <meta name="citation_keywords" content="mechanistic interpretability; attribution graphs; transcoders; circuit tracing; faithfulness; GPT-2; LayerNorm; attention">
 <script type="application/ld+json">{LDJSON}</script>
 <meta property="og:type" content="article" />
-<meta property="og:title" content="{title}" />
+<meta property="og:title" content="{title_h}" />
 <meta property="og:description" content="Attribution graphs drop two derivatives. Restoring them keeps the graph linear and lifts counterfactual accuracy from rho 0.20 to 0.53 on GPT-2, replicated on Qwen3-0.6B and Gemma-2-2B." />
 <meta property="og:url" content="https://spiliosdimakopoulos.github.io/twinlens/report/" />
 <meta property="og:image" content="https://spiliosdimakopoulos.github.io/twinlens/og.png" />

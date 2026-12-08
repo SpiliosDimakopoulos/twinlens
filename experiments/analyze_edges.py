@@ -72,9 +72,8 @@ def _boot(
     # all resamples drawn first, in order, so the result does not depend on ``workers``
     picks = [rng.choice(ids, size=len(ids), replace=True) for _ in range(BOOT)]
     _COLS.update(groups=groups, cols=cols)
-    if workers > 1:
-        ctx = multiprocessing.get_context("fork")
-        with ctx.Pool(workers) as pool:
+    if workers > 1 and "fork" in multiprocessing.get_all_start_methods():
+        with multiprocessing.get_context("fork").Pool(workers) as pool:
             samples = pool.map(_one, [(truth, p) for p in picks], chunksize=8)
     else:
         samples = [_one((truth, p)) for p in picks]
