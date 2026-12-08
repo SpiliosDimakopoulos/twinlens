@@ -37,7 +37,10 @@ class TrustModel:
 
     def predict(self, signals: dict[str, float]) -> float:
         z = float(self._x(signals) @ torch.tensor(self.coef)) + self.intercept
-        return 1.0 / (1.0 + math.exp(-z))
+        if z >= 0:  # stable sigmoid: math.exp overflows for z < -709
+            return 1.0 / (1.0 + math.exp(-z))
+        e = math.exp(z)
+        return e / (1.0 + e)
 
     def explain(self, signals: dict[str, float], k: int = 3) -> list[dict[str, float | str]]:
         """The ``k`` signals that move this prediction most, as log-odds contributions
