@@ -22,10 +22,19 @@ def induction_scores(model: GPT2, seq_len: int = 50, n_batch: int = 8) -> torch.
     _, cache = model.run_with_cache(tokens, names, last_only=True)
     scores = torch.zeros(model.cfg.n_layers, model.cfg.n_heads)
     for layer, name in enumerate(names):
-        pat = cache[name]  # [b, h, q, k]
-        stripe = pat.diagonal(offset=-(seq_len - 1), dim1=-2, dim2=-1)  # [b, h, seq_len+1]
-        scores[layer] = stripe[..., 1:].mean((0, -1))
+        scores[layer] = induction_stripe(cache[name], seq_len).mean((0, -1))
     return scores
+
+
+def induction_stripe(pattern: torch.Tensor, seq_len: int) -> torch.Tensor:
+    """Attention from each 2nd-repeat query to the token after its 1st occurrence.
+
+    ``pattern`` is [..., q, k] over BOS + two repeats of ``seq_len`` tokens. Query ``q`` in the
+    2nd repeat (``seq_len + 1 <= q <= 2 * seq_len``) is paired with key ``q - seq_len + 1``.
+    Returns [..., seq_len].
+    """
+    stripe = pattern.diagonal(offset=-(seq_len - 1), dim1=-2, dim2=-1)  # queries seq_len-1 ..
+    return stripe[..., 2:]  # queries seq_len-1 and seq_len are still in the 1st repeat
 
 
 def ioi_logit_diff(model: GPT2, batch: IOIBatch, hooks: list | None = None) -> float:

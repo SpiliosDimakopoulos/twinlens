@@ -243,3 +243,16 @@ def test_attribution_matches_direct_mode(model, tc_files, tokens):
             edit = FeatureEdit(r["layer"], r["pos"], r["feature"], 0.0)
             delta = (twin.run(trace, "direct", [edit])[0, token] - trace.logits[-1, token]).item()
             assert delta == pytest.approx(-r["effect"], rel=2e-2, abs=2e-3)
+
+
+def test_attribution_per_cell_cap_still_fills_top(model, tc_files, tokens):
+    twin = make_twin(model, tc_files)
+    with uncapped(model):
+        trace = twin.trace(tokens)
+        token = int(trace.logits[-1].argmax())
+        top = 12
+        rows = twin.attribute_logit(trace, token, top=top, per_cell=1)
+    cells = [(r["layer"], r["pos"]) for r in rows]
+    assert len(cells) == len(set(cells))
+    n_cells = sum(int((trace.acts[l] > 0).any(1).sum()) for l in twin.layers)
+    assert len(rows) == min(top, n_cells)

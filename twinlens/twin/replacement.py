@@ -532,19 +532,18 @@ class Twin:
         """
         rows = []
         for l, eff in self.feature_effects(trace, token).items():
-            idx = eff.flatten().abs().topk(min(top, eff.numel())).indices
-            for i in idx.tolist():
-                p, f = divmod(i, eff.shape[1])
-                if trace.acts[l][p, f] > 0:
-                    rows.append(
-                        {
-                            "layer": l,
-                            "pos": p,
-                            "feature": f,
-                            "activation": trace.acts[l][p, f].item(),
-                            "effect": eff[p, f].item(),
-                        }
-                    )
+            # Every active feature is a candidate: a per-layer top-k cut before the ``per_cell``
+            # cap could leave fewer than ``top`` rows while eligible features remain.
+            for p, f in (trace.acts[l] > 0).nonzero().tolist():
+                rows.append(
+                    {
+                        "layer": l,
+                        "pos": p,
+                        "feature": f,
+                        "activation": trace.acts[l][p, f].item(),
+                        "effect": eff[p, f].item(),
+                    }
+                )
         rows.sort(key=lambda r: -abs(r["effect"]))
         if per_cell is not None:
             seen: dict[tuple[int, int], int] = {}

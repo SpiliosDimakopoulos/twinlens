@@ -49,11 +49,11 @@ def sample_edits(
         chosen: list[tuple[int, int, str]] = []
         order = eff.abs().flatten().argsort(descending=True).tolist()
         for i in order:
+            if len(chosen) >= n_top:
+                break
             p, f = divmod(i, eff.shape[1])
             if acts[p, f] > 0:
                 chosen.append((p + 1, f, "top"))
-            if len(chosen) == n_top:
-                break
         pool = [(int(p) + 1, int(f)) for p, f in active.tolist()]
         taken = {(p, f) for p, f, _ in chosen}
         pool = [x for x in pool if x not in taken]
