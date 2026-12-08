@@ -98,11 +98,26 @@ def test_internal_value_error_is_not_masked_as_400():
 
 
 @pytest.mark.parametrize(
-    "msg", [{"nope": 1}, [], {"prompt": ""}, {"prompt": "a", "max_new_tokens": "3"}]
+    "msg",
+    [
+        {"nope": 1},
+        [],
+        {"prompt": ""},
+        {"prompt": "a", "max_new_tokens": "3"},
+        {"prompt": "a", "max_new_tokens": True},
+        {"prompt": "a", "max_new_tokens": -1},
+    ],
 )
 def test_websocket_rejects_malformed_message(client, msg):
     with client.websocket_connect("/ws/generate") as ws:
         ws.send_json(msg)
+        assert "error" in ws.receive_json()
+
+
+@pytest.mark.parametrize("send", ["send_text", "send_bytes"])
+def test_websocket_rejects_non_json_frames(client, send):
+    with client.websocket_connect("/ws/generate") as ws:
+        getattr(ws, send)("not json" if send == "send_text" else b"\x00\x01")
         assert "error" in ws.receive_json()
 
 
