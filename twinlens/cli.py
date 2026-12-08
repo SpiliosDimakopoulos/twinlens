@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -33,10 +34,21 @@ UNDERSTATED = 0.5
 RATIO_FLOOR = 1e-3  # keeps the ratio finite when the real effect is ~0
 
 
+def _json_safe(x):
+    """``x`` with NaN/inf floats as None, so ``--json`` output is strict JSON."""
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    if isinstance(x, dict):
+        return {k: _json_safe(v) for k, v in x.items()}
+    if isinstance(x, list | tuple):
+        return [_json_safe(v) for v in x]
+    return x
+
+
 def _verdict(pred: float, real: float) -> str:
     if abs(real) < NO_EFFECT and abs(pred) < NO_EFFECT:
         return "no effect"
-    if (pred > 0) != (real > 0) and abs(real) >= NO_EFFECT:
+    if pred * real < 0 and abs(real) >= NO_EFFECT:  # a zero prediction is never a sign flip
         return "WRONG SIGN"
     ratio = abs(pred) / max(abs(real), RATIO_FLOOR)
     if ratio > OVERSTATED:
@@ -89,7 +101,6 @@ def audit(prompt: str, top: int = 8, edit: str = "ablate") -> AuditReport:
     trace = twin.trace(toks)
     target = int(trace.logits[-1].argmax())
     rows = twin.attribute_logit(trace, target, top=top)
-    effects = twin.feature_effects(trace, target)
     mult = EDITS[edit]
     edits = [FeatureEdit(r["layer"], r["pos"], r["feature"], r["activation"] * mult) for r in rows]
     lp0 = trace.logits[-1].log_softmax(-1)[target]
@@ -101,8 +112,7 @@ def audit(prompt: str, top: int = 8, edit: str = "ablate") -> AuditReport:
     tokens = model.tokenizer.str_tokens(toks[0].tolist())
     edges = []
     for i, (r, e) in enumerate(zip(rows, edits, strict=True)):
-        direct = effects[e.layer][e.pos, e.feature].item()
-        sig = reliability_signals(twin, trace, e, direct)
+        sig = reliability_signals(twin, trace, e, r["effect"])
         graph, fixed, real = out["linear"][i], out["linear_fulljac"][i], out["real"][i]
         edges.append(
             Edge(
@@ -194,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             max_feature_nodes=args.max_feature_nodes,
         )
         r = audit_graph(model, graph, n_check=args.check, freeze_attention=args.frozen_attention)
-        print(json.dumps(r, indent=2) if args.json else to_markdown(r))
+        print(json.dumps(_json_safe(r), indent=2) if args.json else to_markdown(r))
         return 0
     if not 1 <= args.top <= 64:
         ap.error("--top must be between 1 and 64")
@@ -209,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     report = audit(args.prompt, args.top, args.edit)
     if args.json:
-        json.dump(asdict(report), sys.stdout, indent=2)
+        json.dump(_json_safe(asdict(report)), sys.stdout, indent=2)
         print()
     else:
         print_report(report)

@@ -84,8 +84,10 @@ def real_gradient(model, prompt, token: int) -> torch.Tensor:
         hooks = [(f"blocks.{l}.{hook}", make(l)) for l in range(model.cfg.n_layers)]
         with torch.enable_grad():
             logits = model.run_with_hooks(tokens, fwd_hooks=hooks)[0, -1]
-            (logits[token] - logits.mean()).backward()
-        return torch.stack([store[l].grad[0] for l in range(model.cfg.n_layers)])
+            # autograd.grad, not backward(): no gradient accumulates in the model's parameters.
+            leaves = [store[l] for l in range(model.cfg.n_layers)]
+            grads = torch.autograd.grad(logits[token] - logits.mean(), leaves)
+        return torch.stack([g[0] for g in grads])
 
 
 def atp_per_unit(model, grads: torch.Tensor, feats) -> np.ndarray:
@@ -167,7 +169,7 @@ def audit_graph(
         "target": graph.logit_targets[target].token_str,
         "n_feature_nodes": len(feats),
         "graph_vs_atp_spearman_all_nodes": _rho(pred_graph, pred_atp),
-        f"top{k}_overlap_graph_atp": overlap / k,
+        f"top{k}_overlap_graph_atp": overlap / k if k else float("nan"),
         "checked": len(check),
         "truth": "frozen attention" if freeze_attention else "live attention",
         "graph_vs_real_spearman": _rho(pg, real),
