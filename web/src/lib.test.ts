@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decidedAt, tokenText, trustBand, verdict } from "./lib";
+import { decidedAt, decidedLabel, tokenText, trustBand, verdict } from "./lib";
 
 describe("tokenText", () => {
   it("keeps whitespace visible", () => {
@@ -13,6 +13,14 @@ describe("decidedAt", () => {
   it("finds the first layer after which the lens never changes its mind", () => {
     expect(decidedAt({ token: " Rome", lens: [" the", " Rome", " the", " Rome", " Rome"] })).toBe(3);
     expect(decidedAt({ token: "x", lens: ["x", "x"] })).toBe(0);
+  });
+});
+
+describe("decidedLabel", () => {
+  it("maps lens rows to layers (row 0 is the embeddings)", () => {
+    expect(decidedLabel(0)).toBe("at the embeddings");
+    expect(decidedLabel(1)).toBe("by layer 0 of 11");
+    expect(decidedLabel(12)).toBe("by layer 11 of 11");
   });
 });
 

@@ -19,6 +19,11 @@ export function decidedAt(step: Pick<GenerateStep, "token" | "lens">): number {
   return step.lens.length - 1;
 }
 
+/** Where ``decidedAt`` index ``l`` sits: lens row 0 is the embeddings, row l is layer l - 1. */
+export function decidedLabel(l: number, nLayers = 12): string {
+  return l === 0 ? "at the embeddings" : `by layer ${l - 1} of ${nLayers - 1}`;
+}
+
 /** Trust band shown next to a what-if result (status colour + glyph + label, never colour alone). */
 export function trustBand(trust: number): { status: "good" | "warning" | "critical"; label: string } {
   if (trust >= 0.7) return { status: "good", label: "Trust the graph" };
