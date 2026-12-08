@@ -6,7 +6,7 @@ import { useTooltip } from "../../components/useTooltip";
 import { Button, Card } from "../../components/ui";
 import { percent } from "../../format";
 import { GLOSSARY } from "../../glossary";
-import { decidedAt, tokenText } from "../../lib";
+import { decidedAt, decidedLabel, tokenText } from "../../lib";
 
 const MAX_NEW_TOKENS = 16;
 
@@ -39,10 +39,10 @@ export function Generation({ prompt }: { prompt: string }) {
           const shade = `color-mix(in srgb, var(--series-1) ${12 + (l / 12) * 68}%, transparent)`;
           return (
             <span key={i} className="tok rounded-[3px] px-[2px]" style={{ background: shade }}
-              title={`decided by layer ${l} of 11`}
+              title={`decided ${decidedLabel(l)}`}
               {...hover(
                 <div>
-                  <div><b>“{tokenText(s.token)}”</b> decided by layer {l} of 11</div>
+                  <div><b>“{tokenText(s.token)}”</b> decided {decidedLabel(l)}</div>
                   <div className="text-ink2">other candidates: {s.top.slice(1, 4).map((t) => `“${tokenText(t.token)}” ${percent(t.prob, 0)}`).join(", ")}</div>
                 </div>,
               )}>{s.token}</span>

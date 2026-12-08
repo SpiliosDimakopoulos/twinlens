@@ -171,6 +171,7 @@ function json<T>(file: string): Promise<T> {
       if (!r.ok) throw new Error(`demo data missing: ${file}`);
       return r.json();
     });
+    hit.catch(() => cache.delete(file));  // a transient failure must not stick until reload
     cache.set(file, hit);
   }
   return hit as Promise<T>;
