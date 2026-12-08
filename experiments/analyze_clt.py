@@ -94,6 +94,8 @@ def main() -> None:
     if plt_path.exists():
         plt = pd.read_parquet(plt_path)
         plt = add_derived(plt[plt.prompt_id.isin(df.prompt_id.unique())].copy(), TWIN)
+        if set(plt.prompt_id) != set(df.prompt_id):
+            raise ValueError("CLT and PLT sweeps cover different prompts")
         both = pd.concat([d.assign(tc="clt"), plt.assign(tc="plt")], ignore_index=True)
 
         def gap(x: pd.DataFrame) -> dict[str, float]:

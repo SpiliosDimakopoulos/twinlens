@@ -98,6 +98,9 @@ def load(name: str) -> tuple[pd.DataFrame, list[str]]:
 def arrays(df: pd.DataFrame, levels: list[str], truth: str = "real") -> Arrays:
     c = {lv: df[f"{lv}_dlogp"].to_numpy(float) for lv in [*levels, "zero"]}
     c["truth"] = df[f"{truth}_dlogp"].to_numpy(float)
+    for k, v in c.items():
+        if not np.isfinite(v).all():
+            raise ValueError(f"non-finite {k} effects; metrics would count them as misses")
     return c
 
 
