@@ -121,6 +121,12 @@ def test_websocket_rejects_non_json_frames(client, send):
         assert "error" in ws.receive_json()
 
 
+def test_websocket_rejects_nan_constant(client):
+    with client.websocket_connect("/ws/generate") as ws:
+        ws.send_text('{"prompt": "a", "max_new_tokens": 1, "extra": NaN}')
+        assert "error" in ws.receive_json()
+
+
 def test_websocket_rejects_foreign_origin(client):
     headers = {"origin": "http://evil.example"}
     with (

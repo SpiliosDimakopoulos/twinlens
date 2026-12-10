@@ -72,6 +72,20 @@ def _fmt(v: float, pct: bool, *, signed: bool = False, fine: bool = False) -> st
     return f"{v:{sign}.1%}" if a < 0.1 else f"{v:{sign}.0%}"
 
 
+def _num(v: float | None) -> float:
+    """A summary value as a float: strict JSON stores NaN as null."""
+    return float("nan") if v is None else float(v)
+
+
+def _ci(ax, x, vals, **kw) -> None:
+    """Interval bars from each ``[point, lo, hi]``'s own endpoints: a percentile-bootstrap
+    interval need not contain the point, so bars are not drawn as point +/- error."""
+    lo, hi = [_num(v[1]) for v in vals], [_num(v[2]) for v in vals]
+    mid = [(a + b) / 2 for a, b in zip(lo, hi, strict=True)]
+    half = [(b - a) / 2 for a, b in zip(lo, hi, strict=True)]
+    ax.errorbar(x, mid, yerr=half, fmt="none", **kw)
+
+
 def _save(fig, out: Path, name: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
     fig.savefig(out / f"{name}.png", dpi=200, metadata={"Software": None})
@@ -94,14 +108,10 @@ def ladder_figure(summary: dict, out: Path) -> None:
     fig, axes = plt.subplots(2, 2, figsize=(10, 6.4))
     for ax, (key, title, pct) in zip(axes.flat, panels, strict=True):
         vals = [summary["ladder"][lv][key] for lv in levels]
-        pts = [v[0] for v in vals]
-        err = [
-            [max(p - v[1], 0.0) for p, v in zip(pts, vals, strict=True)],
-            [max(v[2] - p, 0.0) for p, v in zip(pts, vals, strict=True)],
-        ]
+        pts = [_num(v[0]) for v in vals]
         x = range(len(levels))
         ax.bar(x, pts, width=0.62, color=LADDER, edgecolor=SURFACE, linewidth=2, zorder=2)
-        ax.errorbar(x, pts, yerr=err, fmt="none", ecolor=INK2, elinewidth=1, capsize=3, zorder=3)
+        _ci(ax, x, vals, ecolor=INK2, elinewidth=1, capsize=3, zorder=3)
         for xi, p, v in zip(x, pts, vals, strict=True):
             ax.text(
                 xi,
@@ -300,11 +310,7 @@ def fix_figure(summary: dict, out: Path) -> None:
     fig, axes = plt.subplots(1, 4, figsize=(14, 3.9))
     for ax, (key, title, pct) in zip(axes, panels, strict=True):
         vals = [fix["ladder"][lv][key] for lv in levels]
-        pts = [v[0] for v in vals]
-        err = [
-            [max(p - v[1], 0.0) for p, v in zip(pts, vals, strict=True)],
-            [max(v[2] - p, 0.0) for p, v in zip(pts, vals, strict=True)],
-        ]
+        pts = [_num(v[0]) for v in vals]
         x = list(range(len(levels)))
         for xi, lv, p in zip(x, levels, pts, strict=True):
             ref = lv == "replacement_full"
@@ -318,7 +324,7 @@ def fix_figure(summary: dict, out: Path) -> None:
                 linestyle=(0, (3, 2)) if ref else "-",
                 zorder=2,
             )
-        ax.errorbar(x, pts, yerr=err, fmt="none", ecolor=INK2, elinewidth=1, capsize=3, zorder=3)
+        _ci(ax, x, vals, ecolor=INK2, elinewidth=1, capsize=3, zorder=3)
         for xi, p, v in zip(x, pts, vals, strict=True):
             txt = _fmt(p, pct, fine=True)
             ax.text(xi, v[2], txt, ha="center", va="bottom", fontsize=FS_LABEL, color=INK2)
@@ -446,25 +452,10 @@ def edges_figure(summary: dict, out: Path) -> None:
         x = list(range(len(bins)))
         for j, (lv, name) in enumerate(EDGE_LEVELS.items()):
             vals = [block[f"dist={b}"][f"{lv}/spearman"] for b in bins]
-            pts = [v[0] for v in vals]
-            err = [
-                [max(p - v[1], 0.0) for p, v in zip(pts, vals, strict=True)],
-                [max(v[2] - p, 0.0) for p, v in zip(pts, vals, strict=True)],
-            ]
+            pts = [_num(v[0]) for v in vals]
             xs = [xi + (j - 1) * 0.08 for xi in x]
-            ax.errorbar(
-                xs,
-                pts,
-                yerr=err,
-                color=colors[lv],
-                marker="o",
-                ms=4,
-                lw=1.6,
-                elinewidth=1,
-                capsize=2,
-                label=name,
-                zorder=3,
-            )
+            ax.plot(xs, pts, color=colors[lv], marker="o", ms=4, lw=1.6, label=name, zorder=3)
+            _ci(ax, xs, vals, ecolor=colors[lv], elinewidth=1, capsize=2, zorder=3)
         a = block["all"]
         ax.set_title(
             f"{EDGE_MODELS[m]}\nall pairs: ρ {a['linear/spearman'][0]:.2f} → "

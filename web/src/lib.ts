@@ -1,6 +1,9 @@
 import type { GenerateStep } from "./api";
 import { signed } from "./format";
 
+/** True for a finite number; summary.json writes NaN as null. */
+export const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
 /** Printable form of a token: escapes newlines/tabs so whitespace tokens stay visible. */
 export function tokenText(t: string): string {
   if (t === "<|endoftext|>") return "‹start›";

@@ -356,6 +356,11 @@ def _gen_step(toks: torch.Tensor) -> tuple[torch.Tensor, dict]:
 _WS_USAGE = "expected {prompt: str, max_new_tokens: int}"
 
 
+def _no_constant(name: str) -> float:
+    """``json.loads`` hook: NaN and Infinity are not JSON, so such a frame is rejected."""
+    raise ValueError(f"not JSON: {name}")
+
+
 async def _reject(ws: WebSocket, msg: str) -> None:
     await ws.send_json({"error": msg})
     await ws.close(code=1003)
@@ -390,7 +395,7 @@ async def generate(ws: WebSocket) -> None:
         except KeyError:  # a binary frame has no "text"
             raw = None
         try:
-            msg = json.loads(raw) if raw is not None else None
+            msg = json.loads(raw, parse_constant=_no_constant) if raw is not None else None
         except ValueError:
             msg = None
         parsed = _parse_request(msg)

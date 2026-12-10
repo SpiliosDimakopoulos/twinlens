@@ -17,11 +17,11 @@ def test_induction_stripe_pairs_only_second_repeat_queries():
     n = 1 + 2 * s
     pattern = torch.zeros(n, n)
     for q in range(s + 1, n):  # each 2nd-repeat query attends to the token after its 1st copy
-        pattern[q, q - s + 1] = 1.0
-    pattern[s, 1] = 1.0  # last 1st-repeat query: not an induction pair, must be ignored
+        pattern[q, q - s + 1] = float(q)  # distinct values: a shifted slice fails
+    pattern[s, 1] = -1.0  # last 1st-repeat query: not an induction pair, must be ignored
     stripe = induction_stripe(pattern, s)
     assert stripe.shape == (s,)
-    assert stripe.tolist() == [1.0] * s
+    assert stripe.tolist() == [5.0, 6.0, 7.0, 8.0]
 
 
 def _trust(coef: float, intercept: float = 0.0) -> TrustModel:
@@ -47,10 +47,11 @@ class _Resp:
 
 def test_ranged_body_checks_status_and_length():
     assert _ranged_body(_Resp(206, b"abcd", "bytes 8-11/100"), 8, 12) == b"abcd"
-    assert _ranged_body(_Resp(206, b"abcd"), 8, 12) == b"abcd"  # header absent: length only
     with pytest.raises(OSError, match="not honoured"):
         _ranged_body(_Resp(200, b"abcd"), 8, 12)
     with pytest.raises(OSError, match="expected 4"):
-        _ranged_body(_Resp(206, b"abc"), 8, 12)
+        _ranged_body(_Resp(206, b"abc", "bytes 8-11/100"), 8, 12)
     with pytest.raises(OSError, match="expected 8-11"):
         _ranged_body(_Resp(206, b"abcd", "bytes 0-3/100"), 8, 12)
+    with pytest.raises(OSError, match="expected 8-11"):  # no Content-Range: cannot be checked
+        _ranged_body(_Resp(206, b"abcd"), 8, 12)
