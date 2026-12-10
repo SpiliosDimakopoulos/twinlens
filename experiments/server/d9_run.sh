@@ -5,6 +5,7 @@
 # earlier raw_*_ext/ in place does only what is missing. AtP runs only once the sweep is complete.
 # The prompt sets are the committed experiments/prompts_external_*.json (not rebuilt here).
 # Analysis (analyze_external.py) runs on the PC after the pull, so summary.json is never touched here.
+# One server per model: burst reuses a project's server, so launch each with its own BURST_PROJECT.
 set -uo pipefail
 cd "$(dirname "$0")/../.."  # twinlens/
 MODEL=${MODEL:?MODEL=gpt2|gemma2|gemma2_clt}
@@ -35,11 +36,11 @@ if ! swapon --show | grep -q /swapfile; then  # TransformerLens holds two copies
   fallocate -l 16G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
 fi
 command -v /usr/bin/time >/dev/null || (apt-get -qq update && apt-get -qq install -y time >/dev/null)
-if [ ! -x .venv/bin/python ]; then
-  python3 -m venv .venv
-  .venv/bin/pip install -q --upgrade pip
-  .venv/bin/pip install -q torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
-  .venv/bin/pip install -q -e ".[dev]"
+if [ ! -f .venv/.complete ]; then  # a marker, not .venv/bin/python: a half-built venv is rebuilt
+  python3 -m venv --clear .venv
+  .venv/bin/pip install -q --upgrade pip &&
+    .venv/bin/pip install -q torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu &&
+    .venv/bin/pip install -q -e ".[dev]" && touch .venv/.complete || { log "venv setup failed"; exit 1; }
 fi
 PY=.venv/bin/python
 log "setup done; MODEL=$MODEL; $(nproc) cpus; $(free -g | awk '/Mem/{print $2}') GB; $(uname -m)"
