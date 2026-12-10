@@ -22,9 +22,9 @@ SITE = "https://spiliosdimakopoulos.github.io/twinlens/"
 DOI = "10.5281/zenodo.23437556"
 DESC = (
     "Do attribution graphs predict what a language model really does? 8,064 feature "
-    "interventions on GPT-2 small: the graph's frozen LayerNorm and attention cause most errors, "
-    "and keeping their Jacobians makes the linear graph match the nonlinear model. "
-    "Replicated on Qwen3-0.6B and Gemma-2-2B."
+    "interventions on GPT-2 small: keeping the LayerNorm and attention Jacobians lifts the "
+    "linear graph from rho 0.20 to 0.53 (replicated on Qwen3-0.6B and Gemma-2-2B), but "
+    "attribution patching through the real model ranks the same edits at 0.95."
 )
 
 CSS = """
@@ -120,7 +120,7 @@ def main() -> None:
         "keywords": "mechanistic interpretability, attribution graphs, transcoders, faithfulness",
         "license": "https://opensource.org/licenses/MIT",
     }
-    LDJSON = json.dumps(ld).replace("</", "<\/")
+    LDJSON = json.dumps(ld).replace("</", "<\\/")
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -138,7 +138,7 @@ def main() -> None:
 <script type="application/ld+json">{LDJSON}</script>
 <meta property="og:type" content="article" />
 <meta property="og:title" content="{title_h}" />
-<meta property="og:description" content="8,064 feature edits on GPT-2: today's attribution graph ranks the real effects at rho 0.20, 0.53 with the LayerNorm and attention derivatives kept, and attribution patching through the real model at 0.95. Replicated on Qwen3-0.6B and Gemma-2-2B." />
+<meta property="og:description" content="8,064 feature edits on GPT-2: today's attribution graph ranks the real effects at rho 0.20, 0.53 with the LayerNorm and attention derivatives kept, and attribution patching through the real model at 0.95. The graph fix replicates on Qwen3-0.6B and Gemma-2-2B." />
 <meta property="og:url" content="https://spiliosdimakopoulos.github.io/twinlens/report/" />
 <meta property="og:image" content="https://spiliosdimakopoulos.github.io/twinlens/og.png" />
 <meta property="og:image:width" content="1200" />

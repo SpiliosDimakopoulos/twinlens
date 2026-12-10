@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decidedAt, decidedLabel, tokenText, trustBand, verdict } from "./lib";
+import { decidedAt, decidedLabel, finite, tokenText, trustBand, verdict } from "./lib";
 
 describe("tokenText", () => {
   it("keeps whitespace visible", () => {
@@ -38,5 +38,14 @@ describe("verdict", () => {
     expect(verdict(0.5, -0.4)).toMatch(/opposite direction/);
     expect(verdict(-0.5, -0.45)).toMatch(/about right/);
     expect(verdict(0.001, 0.002)).toMatch(/Neither/);
+  });
+});
+
+describe("finite", () => {
+  it("accepts finite numbers only", () => {
+    expect(finite(0.95)).toBe(true);
+    expect(finite(null)).toBe(false);
+    expect(finite(undefined)).toBe(false);
+    expect(finite(Number.NaN)).toBe(false);
   });
 });
