@@ -12,6 +12,9 @@ test("static demo: every specimen traces, what-ifs and presets work offline", as
   await expect(page.getByText(/Demo with precomputed runs/)).toBeVisible();
   await expect(page.locator(GAP)).toBeVisible();
   await expect(page.getByText("PROPOSED FIX · STILL LINEAR")).toBeVisible();
+  const hero = page.getByRole("heading", { level: 1 }).locator("xpath=..");
+  await expect(hero).toContainText("How far can you trust an attribution graph?");
+  await expect(hero).toContainText("(ρ 0.95)"); // attribution patching, from the static summary
   const tabs = page.getByRole("group", { name: "Example prompts" }).getByRole("button");
   for (let i = 1; i < (await tabs.count()); i++) {
     await tabs.nth(i).click();

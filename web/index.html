@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Interactive demo: click a feature in GPT-2's attribution graph, see what the graph predicts, what GPT-2 really does, and a trust score. Shows why attribution graphs mislead and a fix that keeps them linear." />
+    <meta name="description" content="Interactive demo: click a feature in GPT-2's attribution graph, see what the graph predicts, what GPT-2 really does, and a trust score. Measures how far attribution graphs can be trusted, against attribution patching through the real model." />
     <meta name="keywords" content="mechanistic interpretability, attribution graph, circuit tracing, transcoders, GPT-2, explainable AI, LLM interpretability" />
     <meta name="author" content="Spilios Dimakopoulos" />
     <link rel="canonical" href="https://spiliosdimakopoulos.github.io/twinlens/" />
@@ -16,7 +16,7 @@
         "name": "TwinLens",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Web, Linux, macOS, Windows",
-        "description": "Checks attribution-graph explanations of GPT-2 against the real model: predicted vs real effect of every feature edit, a trust score, and a fix that keeps graphs linear.",
+        "description": "Checks attribution-graph explanations of GPT-2 against the real model: predicted vs real effect of every feature edit, a trust score, and a comparison with attribution patching.",
         "url": "https://spiliosdimakopoulos.github.io/twinlens/",
         "codeRepository": "https://github.com/SpiliosDimakopoulos/twinlens",
         "license": "https://opensource.org/licenses/MIT",
@@ -26,7 +26,7 @@
     </script>
     <meta property="og:type" content="website" />
     <meta property="og:title" content="TwinLens: how far can you trust an attribution graph?" />
-    <meta property="og:description" content="Attribution graphs drop two derivatives. Restoring them keeps the graph linear and lifts counterfactual accuracy from rho 0.20 to 0.53 on GPT-2, replicated on Qwen3-0.6B." />
+    <meta property="og:description" content="8,064 feature edits on GPT-2: today's attribution graph ranks the real effects at rho 0.20, 0.53 with the LayerNorm and attention derivatives kept, and attribution patching through the real model at 0.95. Replicated on Qwen3-0.6B and Gemma-2-2B." />
     <meta property="og:url" content="https://spiliosdimakopoulos.github.io/twinlens/" />
     <meta property="og:image" content="https://spiliosdimakopoulos.github.io/twinlens/og.png" />
     <meta property="og:image:width" content="1200" />

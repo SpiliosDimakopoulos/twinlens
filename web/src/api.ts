@@ -99,6 +99,8 @@ export type Summary = {
     by_category_spearman: Record<string, LevelMap<number>>;
     top_edges_catastrophic: Record<string, number>;
   };
+  /** Attribution patching (gradient through the real model) on the same edits; level `atp`. */
+  atp_baseline?: { levels: Record<string, Record<Metric, Ci>>; n_edits: number };
 };
 
 export type GenerateStep = { token: string; top: TopToken[]; lens: string[]; lens_prob: number[] };

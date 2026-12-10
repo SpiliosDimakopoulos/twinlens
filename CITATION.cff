@@ -5,9 +5,9 @@ title: "TwinLens: an interpretability digital twin for LLMs"
 abstract: >-
   TwinLens builds a digital twin of a language model's internals from transcoders,
   predicts the effect of feature interventions, and verifies each prediction against
-  the real model. It shows that attribution graphs predict interventions poorly
-  because they drop two derivatives (LayerNorm scale and attention pattern), and that
-  restoring them keeps the graph linear while matching the nonlinear replacement model.
+  the real model. Attribution graphs predict interventions poorly; restoring two dropped
+  derivatives (LayerNorm scale and attention pattern) keeps the graph linear and improves
+  it, but attribution patching through the real model still predicts far better.
 authors:
   - family-names: Dimakopoulos
     given-names: Spilios

@@ -8,11 +8,13 @@ TwinLens tests those arrows. For each one it switches the feature off (and, sepa
 it) in GPT-2 and compares the
 graph's predicted effect with the real one.
 
-On 8,064 such edits (4,032 switch-offs, 4,032 doublings) the graph is often wrong, sometimes in the opposite direction. Most of the
+On 8,064 such edits (4,032 switch-offs, 4,032 doublings) the graph is often wrong, sometimes in the opposite direction. Part of the
 error comes from two parts of the model that the graph holds fixed, LayerNorm and attention.
 Adding their first-order response back keeps the graph linear and raises its rank agreement
 with GPT-2 from ρ = 0.20 to 0.53. The result replicates on Qwen3-0.6B and on Gemma-2-2B, the
-model used by the public circuit-tracer demos.
+model used by the public circuit-tracer demos. But a plain gradient through the real model
+(attribution patching) ranks the same edits far better than any graph (ρ = 0.95), and circuits
+pruned from the fixed graph are no more faithful than today's (Results).
 
 ![IOI: the attribution graph predicts the edit lowers log p(Mary) by 8.1; GPT-2 actually raises it by 0.23; the graph with the fix predicts +0.32](docs/screenshots/hero.png)
 
@@ -91,9 +93,14 @@ From 8,064 edits on GPT-2 small (56 prompts, 8 task families). Full write-up:
 - **Spotting bad predictions.** A logistic model over nine signals from the unedited run flags
   failures with AUROC 0.84 on edits that move the answer. Disagreement between today's graph
   and the fixed graph is an even better warning (0.95).
-- **Upstream.** The fix is proposed to the open-source
+- **Circuits (pre-registered, DECISIONS.md D10).** On Gemma-2-2B with 60 held-out prompts,
+  circuits pruned from graphs that keep the two derivatives are slightly *less* faithful than
+  today's, and larger: keep-area R3 − R1 is −0.033 [−0.053, −0.012] with the cross-layer
+  transcoder and −0.049 [−0.086, −0.015] with the per-layer transcoders. Report §4.13.
+- **Upstream.** The fix was proposed to the open-source
   [circuit-tracer](https://github.com/decoderesearch/circuit-tracer) library as opt-in flags
-  ([PR #123](https://github.com/decoderesearch/circuit-tracer/pull/123), under review).
+  ([PR #123](https://github.com/decoderesearch/circuit-tracer/pull/123)). After the negative
+  D10 result the PR was closed without merging on 2 Dec 2026.
 
 <p>
   <img src="experiments/figures/F5_fix.png" width="100%" alt="Keeping two derivatives makes the linear graph as faithful as the nonlinear twin">

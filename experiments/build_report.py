@@ -138,7 +138,7 @@ def main() -> None:
 <script type="application/ld+json">{LDJSON}</script>
 <meta property="og:type" content="article" />
 <meta property="og:title" content="{title_h}" />
-<meta property="og:description" content="Attribution graphs drop two derivatives. Restoring them keeps the graph linear and lifts counterfactual accuracy from rho 0.20 to 0.53 on GPT-2, replicated on Qwen3-0.6B and Gemma-2-2B." />
+<meta property="og:description" content="8,064 feature edits on GPT-2: today's attribution graph ranks the real effects at rho 0.20, 0.53 with the LayerNorm and attention derivatives kept, and attribution patching through the real model at 0.95. Replicated on Qwen3-0.6B and Gemma-2-2B." />
 <meta property="og:url" content="https://spiliosdimakopoulos.github.io/twinlens/report/" />
 <meta property="og:image" content="https://spiliosdimakopoulos.github.io/twinlens/og.png" />
 <meta property="og:image:width" content="1200" />

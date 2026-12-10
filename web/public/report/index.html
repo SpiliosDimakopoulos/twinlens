@@ -15,7 +15,7 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "ScholarlyArticle", "headline": "How far can you trust an attribution graph?", "name": "How far can you trust an attribution graph?", "author": {"@type": "Person", "name": "Spilios Dimakopoulos"}, "datePublished": "2026-10-17", "description": "Do attribution graphs predict what a language model really does? 8,064 feature interventions on GPT-2 small: the graph's frozen LayerNorm and attention cause most errors, and keeping their Jacobians makes the linear graph match the nonlinear model. Replicated on Qwen3-0.6B and Gemma-2-2B.", "identifier": "https://doi.org/10.5281/zenodo.23437556", "url": "https://spiliosdimakopoulos.github.io/twinlens/report/", "isBasedOn": "https://github.com/SpiliosDimakopoulos/twinlens", "keywords": "mechanistic interpretability, attribution graphs, transcoders, faithfulness", "license": "https://opensource.org/licenses/MIT"}</script>
 <meta property="og:type" content="article" />
 <meta property="og:title" content="How far can you trust an attribution graph?" />
-<meta property="og:description" content="Attribution graphs drop two derivatives. Restoring them keeps the graph linear and lifts counterfactual accuracy from rho 0.20 to 0.53 on GPT-2, replicated on Qwen3-0.6B and Gemma-2-2B." />
+<meta property="og:description" content="8,064 feature edits on GPT-2: today's attribution graph ranks the real effects at rho 0.20, 0.53 with the LayerNorm and attention derivatives kept, and attribution patching through the real model at 0.95. Replicated on Qwen3-0.6B and Gemma-2-2B." />
 <meta property="og:url" content="https://spiliosdimakopoulos.github.io/twinlens/report/" />
 <meta property="og:image" content="https://spiliosdimakopoulos.github.io/twinlens/og.png" />
 <meta property="og:image:width" content="1200" />
@@ -84,7 +84,7 @@ feature off and the output moves by this much". We test those claims directly. O
 with per-layer transcoders, we make 8,064 feature interventions (ablate or amplify ×2) across 56
 prompts in 8 task families. We predict each intervention's effect with a ladder of twins, each
 unfreezing one more component of the real model, and then measure it on the real model.</p>
-<p>Five findings:</p>
+<p>Six findings:</p>
 <ol>
 <li><strong>The linear twin that attribution graphs describe is a weak counterfactual predictor.</strong> Its
     rank correlation with the real effect is ρ = 0.20 [0.14, 0.25]. On edits that measurably move
@@ -1200,7 +1200,8 @@ tolerance on the CLT, and catastrophic misses on Gemma PLT, which the report did
 §4.7 and §4.10 are worded accordingly.</p>
 <h3>4.13 Pruned circuits from unfrozen graphs</h3>
 <p>The fix of §4.5 is two opt-in flags on circuit-tracer's <code>attribute()</code> (<code>freeze_attention</code>,
-<code>freeze_layernorm</code>; circuit-tracer PR #123). What a user takes from a graph is usually a pruned
+<code>freeze_layernorm</code>; proposed in circuit-tracer PR #123, closed without merging on 2 December
+2026 after this test). What a user takes from a graph is usually a pruned
 circuit, not single-edit predictions. So the question is whether circuits picked from a graph
 with the derivatives kept are more faithful. The test was pre-registered before any number
 (DECISIONS.md D10). Every graph is built by circuit-tracer itself, on the PR's branch (commit
@@ -1416,7 +1417,7 @@ or fades (PLT). Even there, attribution patching is as good or better.</p>
 <p><strong>Reading.</strong> On both transcoder families, keeping the derivatives does not give better
 circuits. It gives slightly worse ones, and larger pruned graphs. Together with §4.8, this
 closes the question left open on circuit-tracer PR #123: the flags do not earn their
-complexity in circuit-tracer.</p>
+complexity in circuit-tracer, and the PR was closed without merging on 2 December 2026.</p>
 <h2>5. Limitations</h2>
 <ul>
 <li><strong>Three models, three transcoder families.</strong> GPT-2 small with per-layer transcoders,

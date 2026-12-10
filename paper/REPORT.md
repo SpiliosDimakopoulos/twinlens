@@ -29,7 +29,7 @@ with per-layer transcoders, we make 8,064 feature interventions (ablate or ampli
 prompts in 8 task families. We predict each intervention's effect with a ladder of twins, each
 unfreezing one more component of the real model, and then measure it on the real model.
 
-Five findings:
+Six findings:
 
 1. **The linear twin that attribution graphs describe is a weak counterfactual predictor.** Its
    rank correlation with the real effect is ρ = 0.20 [0.14, 0.25]. On edits that measurably move
@@ -726,7 +726,8 @@ tolerance on the CLT, and catastrophic misses on Gemma PLT, which the report did
 ### 4.13 Pruned circuits from unfrozen graphs
 
 The fix of §4.5 is two opt-in flags on circuit-tracer's `attribute()` (`freeze_attention`,
-`freeze_layernorm`; circuit-tracer PR #123). What a user takes from a graph is usually a pruned
+`freeze_layernorm`; proposed in circuit-tracer PR #123, closed without merging on 2 December
+2026 after this test). What a user takes from a graph is usually a pruned
 circuit, not single-edit predictions. So the question is whether circuits picked from a graph
 with the derivatives kept are more faithful. The test was pre-registered before any number
 (DECISIONS.md D10). Every graph is built by circuit-tracer itself, on the PR's branch (commit
@@ -847,7 +848,7 @@ or fades (PLT). Even there, attribution patching is as good or better.
 **Reading.** On both transcoder families, keeping the derivatives does not give better
 circuits. It gives slightly worse ones, and larger pruned graphs. Together with §4.8, this
 closes the question left open on circuit-tracer PR #123: the flags do not earn their
-complexity in circuit-tracer.
+complexity in circuit-tracer, and the PR was closed without merging on 2 December 2026.
 
 ## 5. Limitations
 

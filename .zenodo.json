@@ -1,6 +1,6 @@
 {
   "title": "TwinLens: an interpretability digital twin for LLMs",
-  "description": "TwinLens builds a transcoder-based digital twin of a language model, predicts the effect of feature interventions, and checks each prediction against the real model. Across 8,064 interventions on GPT-2 small (56 prompts), the linear twin that attribution graphs describe ranks real effects poorly (Spearman rho 0.20). The error traces to two dropped derivatives, the LayerNorm scale and the attention pattern. Restoring both keeps the graph exactly linear and raises rho to 0.53, matching the nonlinear replacement model (0.52), and cuts catastrophic misses from 2.2% to 0.05%. The fixed linear graph also ranks and signs effects better than attribution patching through the real model (rho 0.53 vs 0.38). The fix replicates on Qwen3-0.6B (2,304 edits) and on Gemma-2-2B with Gemma Scope transcoders (17,472 edits, rho 0.21 to 0.36). A trust model flags failing predictions from the clean run alone (AUROC 0.84 on edits that move the output).",
+  "description": "TwinLens builds a transcoder-based digital twin of a language model, predicts the effect of feature interventions, and checks each prediction against the real model. Across 8,064 interventions on GPT-2 small (56 prompts), the linear twin that attribution graphs describe ranks real effects poorly (Spearman rho 0.20). Part of the error comes from two frozen components, the LayerNorm scale and the attention pattern: keeping their derivatives leaves the graph linear and raises rho to 0.53 (Gemma-2-2B with Gemma Scope transcoders: 0.21 to 0.36). The rest comes from replacing MLPs with transcoders. Attribution patching through the real model predicts the same edits far better than any graph (rho 0.95 on GPT-2, 0.94 to 0.96 on Gemma-2-2B; correction of 24 Nov 2026, which withdraws an earlier rho 0.38 from a truncated gradient). A pre-registered test on Gemma-2-2B finds that circuits pruned from graphs with the derivatives kept are slightly less faithful than today's (keep-area difference -0.033 [-0.053, -0.012] with the cross-layer transcoder). A trust model flags failing predictions from the clean run alone (AUROC 0.84 on edits that move the output).",
   "creators": [
     {
       "name": "Dimakopoulos, Spilios"
@@ -37,11 +37,6 @@
     {
       "identifier": "https://spiliosdimakopoulos.github.io/twinlens/report/",
       "relation": "isDescribedBy",
-      "scheme": "url"
-    },
-    {
-      "identifier": "https://github.com/decoderesearch/circuit-tracer/pull/123",
-      "relation": "isReferencedBy",
       "scheme": "url"
     }
   ]
