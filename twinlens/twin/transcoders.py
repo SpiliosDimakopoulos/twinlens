@@ -91,7 +91,7 @@ def _ranged_body(response, start: int, end: int) -> bytes:
     if response.status != 206:
         raise OSError(f"range request not honoured (HTTP {response.status})")
     got = (response.headers.get("Content-Range") or "").split(" ")[-1].split("/")[0]
-    if got and got != f"{start}-{end - 1}":
+    if got != f"{start}-{end - 1}":  # a single-range 206 must name its bytes (RFC 9110 §15.3.7)
         raise OSError(f"range read returned bytes {got}, expected {start}-{end - 1}")
     n = end - start
     data = response.read()

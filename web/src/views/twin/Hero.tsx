@@ -8,7 +8,7 @@ export function Hero({ summary }: { summary: Summary | null }) {
   const rho0 = fix?.linear?.spearman?.[0], rho1 = fix?.linear_fulljac?.spearman?.[0];
   const cat0 = fix?.linear?.catastrophic?.[0], cat1 = fix?.linear_fulljac?.catastrophic?.[0];
   const atp = summary?.atp_baseline?.levels?.atp?.spearman?.[0];
-  // The "better than any graph" claim is shown only when this summary's numbers support it
+  // The "better than any graph" claim is made only when this summary's numbers support it
   // (a summary built from the pre-24 Nov gradient has atp 0.38, below the fixed graph).
   const atpBeats = finite(atp) && finite(rho0) && finite(rho1) && atp > Math.max(rho0, rho1);
   return (
@@ -24,8 +24,14 @@ export function Hero({ summary }: { summary: Summary | null }) {
           those claims. It asks the graph what an edit will do, makes the same edit in the real GPT-2, and
           shows the gap. The gap is often large. Part of it comes from how two parts of the model
           (LayerNorm and attention) react to the edit: adding that reaction back keeps the graph linear and
-          improves it, but a plain gradient through the real model (attribution patching) still predicts
-          the edits far better than any graph{atpBeats ? ` (ρ ${atp.toFixed(2)})` : ""}.
+          improves it
+          {atpBeats && (
+            <>
+              , but a plain gradient through the real model (attribution patching) still predicts the edits
+              far better than any graph (ρ {atp.toFixed(2)})
+            </>
+          )}
+          .
         </p>
       </div>
       <div className="grid content-end gap-5 sm:grid-cols-3 lg:grid-cols-1">
@@ -33,8 +39,8 @@ export function Hero({ summary }: { summary: Summary | null }) {
           label="Agreement with GPT-2" note="Rank correlation (0 = none, 1 = perfect) between predicted and real effects, graph today → with the fix" />
         <HeroStat value={finite(cat0) && finite(cat1) ? `${heroPercent(cat0)} → ${heroPercent(cat1)}` : "—"}
           label="Badly wrong predictions" note="Share of edits where the graph is far off (more than 1 nat), today → with the fix" />
-        <HeroStat value={atpBeats ? atp.toFixed(2) : "—"}
-          label="Gradient through GPT-2" note="Rank correlation of attribution patching (one backward pass through the real model) on the same edits: better than any graph" />
+        <HeroStat value={finite(atp) ? atp.toFixed(2) : "—"}
+          label="Gradient through GPT-2" note={`Rank correlation of attribution patching (one backward pass through the real model) on the same edits${atpBeats ? ": better than any graph" : ""}`} />
       </div>
     </section>
   );

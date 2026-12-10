@@ -530,6 +530,8 @@ class Twin:
         ``per_cell`` caps how many features one (layer, position) cell may contribute, so a
         display shows the circuit across tokens instead of one crowded cell.
         """
+        if top < 1:
+            raise ValueError(f"top must be >= 1, got {top}")
         # Every active feature is a candidate: a per-layer top-k cut before the ``per_cell`` cap
         # could leave fewer than ``top`` rows while eligible features remain. Candidates are
         # ranked as tensors; only the selected rows become dicts.
