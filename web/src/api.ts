@@ -99,6 +99,8 @@ export type Summary = {
     by_category_spearman: Record<string, LevelMap<number>>;
     top_edges_catastrophic: Record<string, number>;
   };
+  /** Attribution patching (gradient through the real model) on the same edits; level `atp`. */
+  atp_baseline?: { levels: Record<string, Record<Metric, Ci>>; n_edits: number };
 };
 
 export type GenerateStep = { token: string; top: TopToken[]; lens: string[]; lens_prob: number[] };
@@ -171,6 +173,7 @@ function json<T>(file: string): Promise<T> {
       if (!r.ok) throw new Error(`demo data missing: ${file}`);
       return r.json();
     });
+    hit.catch(() => cache.delete(file));  // a transient failure must not stick until reload
     cache.set(file, hit);
   }
   return hit as Promise<T>;

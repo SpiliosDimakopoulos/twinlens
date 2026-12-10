@@ -53,7 +53,12 @@ def main() -> None:
             f"whatif_{lv}_ms": round(timeit(lambda lv=lv: twin.run(trace, lv, edits), 3), 1)
             for lv in TWIN_LEVELS
         },
-        "private_memory_gb": round(proc.memory_info().private / 1e9, 2),
+        # "private" (commit memory) exists only on Windows; elsewhere report RSS under its own name
+        **(
+            {"private_memory_gb": round(mem.private / 1e9, 2)}
+            if hasattr(mem := proc.memory_info(), "private")
+            else {"rss_gb": round(mem.rss / 1e9, 2)}
+        ),
     }
     print(json.dumps(res, indent=2))
     (ROOT / "bench" / "latency.json").write_text(json.dumps(res, indent=2))

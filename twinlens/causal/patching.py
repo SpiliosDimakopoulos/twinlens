@@ -16,14 +16,16 @@ import torch
 
 from twinlens.core.gpt2 import GPT2
 
-Metric = Callable[[torch.Tensor], torch.Tensor]  # logits -> scalar
+# Last-position logits [batch, 1, vocab] -> scalar. The patchers run every forward pass with
+# ``last_only=True``, so a metric only ever sees the final position.
+Metric = Callable[[torch.Tensor], torch.Tensor]
 
 
-def logit_diff_metric(correct: torch.Tensor, wrong: torch.Tensor, pos: int = -1) -> Metric:
-    """Mean over the batch of logit[correct] - logit[wrong] at ``pos``."""
+def logit_diff_metric(correct: torch.Tensor, wrong: torch.Tensor) -> Metric:
+    """Mean over the batch of logit[correct] - logit[wrong] at the last position."""
 
     def metric(logits: torch.Tensor) -> torch.Tensor:
-        last = logits[:, pos]
+        last = logits[:, -1]
         idx = torch.arange(last.shape[0])
         return (last[idx, correct] - last[idx, wrong]).mean()
 
@@ -47,7 +49,7 @@ def patch_resid(
     """
     b, n_pos = clean.shape
     names = [f"blocks.{layer}.{hook}" for layer in range(model.cfg.n_layers)]
-    clean_logits, clean_cache = model.run_with_cache(clean, names)
+    clean_logits, clean_cache = model.run_with_cache(clean, names, last_only=True)
     clean_m = metric(clean_logits).item()
     corrupt_m = metric(model(corrupt, last_only=True)).item()
     rows = corrupt.repeat(n_pos, 1)
@@ -76,7 +78,7 @@ def patch_heads(
     """
     H, b = model.cfg.n_heads, clean.shape[0]
     names = [f"blocks.{layer}.attn.hook_z" for layer in range(model.cfg.n_layers)]
-    clean_logits, clean_cache = model.run_with_cache(clean, names)
+    clean_logits, clean_cache = model.run_with_cache(clean, names, last_only=True)
     clean_m = metric(clean_logits).item()
     corrupt_m = metric(model(corrupt, last_only=True)).item()
     rows = corrupt.repeat(H, 1)  # row block h patches head h

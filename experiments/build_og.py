@@ -23,13 +23,13 @@ def main() -> None:
     d.text((60, 48), "TwinLens", font=font("georgiab.ttf", 64), fill="#14171c")
     d.text(
         (60, 132),
-        "Attribution graphs drop two derivatives. Restoring them keeps the graph linear",
+        "How far can you trust an attribution graph? Rank agreement with GPT-2:",
         font=font("arial.ttf", 27),
         fill="#3a3f47",
     )
     d.text(
         (60, 170),
-        "and lifts counterfactual accuracy: \u03c1 0.20 \u2192 0.53 (GPT-2), replicated on Qwen3.",
+        "graph 0.20, with two derivatives kept 0.53, attribution patching 0.95.",
         font=font("arial.ttf", 27),
         fill="#3a3f47",
     )

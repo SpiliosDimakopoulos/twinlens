@@ -5,7 +5,7 @@ import json
 import pytest
 
 from twinlens import cli
-from twinlens.cli import AuditReport, Edge, _verdict, main, print_report
+from twinlens.cli import AuditReport, Edge, _json_safe, _verdict, main, print_report
 
 
 @pytest.mark.parametrize(
@@ -21,8 +21,8 @@ from twinlens.cli import AuditReport, Edge, _verdict, main, print_report
         (-0.20, -0.10, "ok"),
         (-0.05, -0.10, "ok"),
         (1.0, 0.1, "overstated 10x"),
-        # a graph that predicts nothing against a large real effect
-        (0.0, 1.0, "WRONG SIGN"),
+        # a graph that predicts nothing against a large real effect: no sign flip either way
+        (0.0, 1.0, "understated"),
         (0.0, -1.0, "understated"),
         # a large prediction where the real model barely moves: the ratio uses a 1e-3 floor
         (0.5, 0.0, "overstated 500x"),
@@ -105,3 +105,9 @@ def test_halve_warns_about_the_trust_model(monkeypatch, capsys):
     monkeypatch.setattr(cli, "audit", lambda prompt, top, edit: _report())
     main(["audit", "x", "--edit", "halve"])
     assert "trained on ablate and double" in capsys.readouterr().err
+
+
+def test_json_safe_writes_strict_json():
+    r = {"rho": float("nan"), "rows": [{"x": float("inf")}, (1.0, -float("inf"))], "n": 3}
+    out = json.dumps(_json_safe(r), allow_nan=False)
+    assert json.loads(out) == {"rho": None, "rows": [{"x": None}, [1.0, None]], "n": 3}

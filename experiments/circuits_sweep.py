@@ -311,7 +311,9 @@ def main() -> None:
             with torch.no_grad():
                 top1 = int(model(tokens)[0, -1].argmax())
             grads = atp_grads(model, p["prompt"], p["answer_id"])
-            torch.save({"grads": grads, "top1_ok": top1 == p["answer_id"]}, path)
+            tmp = path.with_suffix(".tmp")
+            torch.save({"grads": grads, "top1_ok": top1 == p["answer_id"]}, tmp)
+            tmp.replace(path)
         else:
             if (out / f"{p['pid']}_curves.parquet").exists():
                 continue

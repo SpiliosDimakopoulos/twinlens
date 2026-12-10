@@ -36,7 +36,11 @@ Per-intervention results from TwinLens, a digital twin of a language model built
 - `fidelity_gemma2.parquet`: Gemma-2-2B with Gemma Scope transcoders, 17,472 edits on 56 prompts, all 26 layers.
 - `fidelity_atp.parquet`, `fidelity_atp_gemma2.parquet`: the attribution-patching baseline (a gradient through the real model, column `atp_dlogp`) on the same edits as the GPT-2 and Gemma files.
 
-Headline result (GPT-2): the linear graph twin has Spearman ρ = 0.20 with the real effect. Restoring the LayerNorm and attention Jacobians gives ρ = 0.53 while staying linear. On Gemma-2-2B the same fix lifts ρ from 0.21 to 0.36. See the [report](https://spiliosdimakopoulos.github.io/twinlens/report/).
+Headline result (GPT-2): the linear graph twin has Spearman ρ = 0.20 with the real effect. Restoring the LayerNorm and attention Jacobians gives ρ = 0.53 while staying linear. On Gemma-2-2B the same fix lifts ρ from 0.21 to 0.36. Attribution patching through the real model (`atp_dlogp`) predicts the same edits far better than any graph: ρ = 0.95 on GPT-2 and 0.96 on Gemma-2-2B.
+
+**Correction, 24 November 2026.** Versions of this dataset up to 1.2.0 computed `atp_dlogp` with a gradient that cut every path through later MLPs (ρ 0.38 on GPT-2), and claimed that the fixed graph beats attribution patching. That claim is withdrawn; the attribution-patching files are recomputed with the correct gradient.
+
+**Circuits (D10).** A pre-registered test on Gemma-2-2B (60 held-out prompts) finds that circuits pruned from graphs with the two derivatives kept are slightly *less* faithful than today's: keep-area difference −0.033 [−0.053, −0.012] with the cross-layer transcoder, −0.049 [−0.086, −0.015] with the per-layer transcoders. See the [report](https://spiliosdimakopoulos.github.io/twinlens/report/) (§4.8, §4.13).
 
 ## Columns
 
@@ -80,4 +84,4 @@ Prompts were written by the author. Interventions move the feature's decoder dir
 
 ## Citation
 
-Dimakopoulos, S. (2026). *Attribution graphs fail because of the derivatives they drop, not because they are linear.* TwinLens technical report. https://doi.org/10.5281/zenodo.23437556
+Dimakopoulos, S. (2026). *How far can you trust an attribution graph?* TwinLens technical report. https://doi.org/10.5281/zenodo.23437556

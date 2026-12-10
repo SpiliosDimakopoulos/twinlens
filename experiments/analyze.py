@@ -389,6 +389,10 @@ def main() -> None:
     print(f"{len(df)} edits over {df.prompt_id.nunique()} prompts")
 
     summary, model = compute_summary(df)
+    if args.small:  # smoke run: never overwrite the shipped trust model, summary or figures
+        update_summary(summary, meta=META, path=RESULTS / "summary_small.json")
+        print_headline(summary)
+        return
     model.save(RESULTS / "trust_model.json")
     model.save(ROOT / "twinlens" / "fidelity" / "trust_model.json")  # shipped with the package
     update_summary(summary, meta=META)  # keeps the generalization / atp_baseline sections
@@ -396,7 +400,7 @@ def main() -> None:
 
     from figures import make_figures  # local module, imported late so analysis runs headless
 
-    make_figures(summary, df, FIGS)
+    make_figures(summary, FIGS)
 
 
 if __name__ == "__main__":

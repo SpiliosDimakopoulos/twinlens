@@ -13,7 +13,7 @@ async function ready(page: Page) {
 test("loads with a traced prompt and an automatic what-if", async ({ page }) => {
   await page.goto("/");
   await ready(page);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("derivatives they drop");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("How far can you trust");
   await expect(page.getByText(/The graph predicts|Neither the graph/)).toBeVisible();
   await expect(page.getByText("Should you trust the graph here?")).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/twin.png`, fullPage: true });

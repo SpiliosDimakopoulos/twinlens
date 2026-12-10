@@ -9,8 +9,9 @@
 >   later MLPs, so it was not attribution patching (DECISIONS.md D10, deviation;
 >   `tests/test_atp.py`).
 > - **What changes.** With the correct gradient, attribution patching predicts the edits far
->   better than any graph level on all three models: ρ 0.95 on GPT-2 (not 0.38), 0.96 on
->   Gemma-2-2B with Gemma Scope transcoders (not 0.31), and 0.95 with the CLT (not 0.39). The
+>   better than any graph level in all three configurations (two models): ρ 0.95 on GPT-2 (not
+>   0.38), 0.96 on Gemma-2-2B with Gemma Scope transcoders (not 0.31), and 0.94 on Gemma-2-2B
+>   with the CLT (not 0.39). The
 >   claim that Fix B beats or ties attribution patching is withdrawn.
 > - **What was recomputed.** §4.8–4.10 and §4.12 are recomputed with the corrected gradient.
 > - **Title.** The previous title, "Attribution graphs fail because of the derivatives they
@@ -28,7 +29,7 @@ with per-layer transcoders, we make 8,064 feature interventions (ablate or ampli
 prompts in 8 task families. We predict each intervention's effect with a ladder of twins, each
 unfreezing one more component of the real model, and then measure it on the real model.
 
-Five findings:
+Six findings:
 
 1. **The linear twin that attribution graphs describe is a weak counterfactual predictor.** Its
    rank correlation with the real effect is ρ = 0.20 [0.14, 0.25]. On edits that measurably move
@@ -61,7 +62,7 @@ Five findings:
    over all edits, and 0.84 on the edits with a noticeable effect, where the task is not
    trivial (95% interval 0.80–0.87). Simpler signals do about as well or better: the size of
    the graph's own prediction (0.87 on noticeable edits), or its disagreement with the fixed
-   graph (0.94). Among the top attribution edges with a noticeable effect, the graph is right 54% of the time overall, 71%
+   graph (0.95). Among the top attribution edges with a noticeable effect, the graph is right 54% of the time overall, 71%
    on the edges the trust model clears, and 22% on those it flags.
 
 5. **A gradient through the real model predicts these edits far better than any graph.**
@@ -69,7 +70,7 @@ Five findings:
    reaches:
    - ρ = 0.95 on GPT-2, against 0.20 for today's graph and 0.53 for Fix B;
    - 0.96 on Gemma-2-2B with per-layer transcoders, against 0.21 and 0.36;
-   - 0.95 with the cross-layer transcoder that circuit-tracer uses, against 0.27 and 0.40
+   - 0.94 with the cross-layer transcoder that circuit-tracer uses, against 0.27 and 0.40
      (§4.8).
 
    Sign agreement is 96–99%, and it names 82–85% of each prompt's ten most important edited
@@ -199,7 +200,9 @@ data), narrative and sentiment
 - *Clipped mean error*: mean |predicted − real|, with each error capped at 5 nats so that a
   few runaway predictions cannot dominate the average.
 
-Intervals are 95% cluster bootstraps over prompts (1,000 resamples). The tables in §4.1 and
+Intervals are 95% cluster bootstraps over prompts (1,000 resamples; 300 in the robustness
+checks, and 500 for the per-level intervals of the Qwen3 and attribution-patching blocks,
+whose paired differences use 1,000). The tables in §4.1 and
 §4.5 come from separate bootstrap runs, so the intervals of a shared row can differ in the
 second decimal.
 
@@ -235,8 +238,9 @@ against this baseline.
 most.** For the 50% of edits taken from the top attribution edges, catastrophic misses rise to
 4.2% at level 2, against 0.3% for random features. The edges a user is most likely to act on
 are the ones most likely to be badly wrong. On big edits the graph twin's within-tolerance
-rate (54%) is below the "no change" baseline (75%), and its clipped mean error (0.113) is six
-times that baseline's (0.018).
+rate (54%) is below the "no change" baseline (75%). Its clipped mean error is six times that
+baseline's over all edits (0.113 against 0.018) and five times on the big edits (0.652
+against 0.134).
 
 **Catastrophic misses are an early-layer phenomenon.** Of the 181 catastrophic misses at
 level 2, 137 are edits in layer 0 (20% of all layer-0 edits) and 174 are in layers 0–2; 127
@@ -298,7 +302,7 @@ prompt:
 - **Simpler baselines.** The absolute size of the graph's own prediction, which is also
   available before the real model runs, reaches AUROC 0.99 over all edits and 0.87 on big
   edits with no fitting: about the same as the trust model, within its interval. The
-  disagreement between today's graph and Fix B (§4.5) reaches 0.99 and 0.94, clearly better.
+  disagreement between today's graph and Fix B (§4.5) reaches 0.99 and 0.95, clearly better.
   The nine-signal model is therefore not needed to flag failures; a prediction the fixed
   graph contradicts is the better warning.
 - The best single signal, relative edit size (‖Δa·W_dec‖ / ‖resid‖), reaches 0.90. Activation
@@ -430,8 +434,9 @@ GPT-2. One possible reason is that this transcoder family has a larger reconstru
 which no Jacobian can repair; we have not tested this.
 
 Fix B also does less against the "no change" baseline here. On big edits (n = 326) it is
-within tolerance 62% of the time, against 59% for "no change", and its clipped mean error
-(0.070) is twice that baseline's (0.035). On Qwen3 the fix improves the ranking and the sign of
+within tolerance 62% of the time, against 59% for "no change". Its clipped mean error is
+twice that baseline's over all edits (0.070 against 0.035) and higher on the big edits too
+(0.272 against 0.209). On Qwen3 the fix improves the ranking and the sign of
 predicted effects, but their size is still often wrong. We also cannot say whether the linear
 fix matches the nonlinear twin on Qwen3, because that twin was not run. The gain is also
 not uniform across task families: it is largest on induction, syntax, sentiment and IOI, and
@@ -470,7 +475,7 @@ prompts):
 |---|---|---|---|
 | Graph today | 0.20 | 0.21 | 0.27 |
 | Fix B | 0.53 | 0.36 | 0.40 |
-| Attribution patching | **0.95** [0.94, 0.95] | **0.96** [0.95, 0.96] | **0.95** [0.94, 0.95] |
+| Attribution patching | **0.95** [0.94, 0.95] | **0.96** [0.95, 0.96] | **0.94** [0.94, 0.95] |
 | … LayerNorm scales detached | 0.67 | 0.65 | 0.62 |
 | … attention patterns detached | 0.61 | 0.76 | 0.78 |
 | … both detached | 0.53 | 0.53 | 0.52 |
@@ -536,8 +541,9 @@ on code (0.31 → 0.38).
 
 Three caveats. First, catastrophic misses are almost absent on Gemma at every level (at most 4
 of 17,472 edits), so that metric does not separate the levels here. Second, on big edits
-(n = 809) "no change" is within tolerance 80% of the time with mean error 0.011, so Fix B beats
-that baseline on tolerance (90%) but not on error size. Third, unlike on GPT-2, the nonlinear
+(n = 809) "no change" is within tolerance 80% of the time, so Fix B beats that baseline on
+tolerance (90%). On clipped mean error the two tie over all edits (0.011 each); on the big
+edits Fix B is lower (0.060 against 0.117). Third, unlike on GPT-2, the nonlinear
 replacement twin is much *worse* than Fix B (ρ 0.23 against 0.36, mean error three times
 larger). A plausible reason is the weak splice recovery above: running the transcoders live at
 every downstream layer compounds their reconstruction error, while the linear twin only uses
@@ -564,11 +570,11 @@ reported as a second ground truth.
 
 | Level (CLT) | ρ [95% CI] | sign agree (big) | within tol (big) | catastrophic | mean err |
 |---|---|---|---|---|---|
-| Direct edges | 0.28 [0.24, 0.31] | 73.4% | 77.8% | 0.01% | 0.015 |
+| Direct edges | 0.27 [0.24, 0.31] | 73.4% | 77.8% | 0.04% | 0.015 |
 | Graph today | 0.27 [0.24, 0.30] | 74.6% | 68.3% | 0.29% | 0.025 |
 | Fix A | 0.33 [0.30, 0.36] | 74.0% | 70.5% | 0.18% | 0.021 |
 | Fix B | 0.40 [0.37, 0.42] | 79.0% | 74.5% | 0.13% | 0.019 |
-| Attribution patching (real Gemma) | 0.95 [0.94, 0.95] | 96.7% | 95.1% | 0.03% | 0.004 |
+| Attribution patching (real Gemma) | 0.94 [0.94, 0.95] | 96.7% | 95.1% | 0.03% | 0.004 |
 
 Paired, Fix B − graph today is Δρ +0.13 [0.10, 0.16], +4 pp [1, 8] in sign agreement and
 +6 pp [1, 11] within tolerance on big edits (n = 1,198); it also has fewer catastrophic misses
@@ -597,14 +603,16 @@ that this ground truth removes by construction.
 ### 4.11 Feature → feature edges
 
 Sections 4.1 to 4.10 test only what a feature does to the output. An attribution graph also
-asserts edges between features: "feature A moves feature B by w". We tested those edges on the
-same edits (DECISIONS.md D8, fixed before any edge number; `twinlens/fidelity/edges.py`,
+asserts edges between features: "feature A moves feature B by w". We tested those edges with
+the same edit procedure, on 2 top and 2 random features per layer instead of 3 and 3 (DECISIONS.md D8, fixed before any edge number; `twinlens/fidelity/edges.py`,
 `experiments/edge_sweep.py`, `experiments/analyze_edges.py`). For each edit at (l, p, f) the
-targets are downstream features (l′ > l, p′ ≥ p, active on the clean prompt): the 10 with the
-largest predicted change according to the graph, and 10 drawn at random from the rest, so that
+targets are downstream features (l′ > l, p′ ≥ p, active on the clean prompt): up to 10 with the
+largest predicted change according to the graph, and up to 10 drawn at random from the rest
+(fewer when too few targets are eligible), so that
 the test does not only cover what the graph itself selects. The prediction of a level is the
 change of the target's pre-activation inside that twin, which for the plain linear twin is
-exactly the graph's edge weight times Δa. The truth is the target's activation when its
+exactly Δa times the graph's total effect of the source on the target, summed over all paths
+through intermediate features (not only the direct edge). The truth is the target's activation when its
 transcoder reads the residual stream of the real model after the edit. All numbers are 95%
 cluster bootstraps over the 56 prompts.
 
@@ -626,8 +634,8 @@ two features, as for the output (§4.3): one layer apart, Fix B predicts the ran
 perfectly on all three models (ρ 0.99, 0.99 and 1.00; graph today 0.81, 0.92 and 0.94), while
 eight or more layers apart ρ is 0.39, 0.25 and 0.47 (graph today 0.17, 0.21 and 0.43). At one
 layer distance most of Fix B's remaining squared error comes from targets that switch off in
-the real model, which no linear prediction can follow. That is between 2.6% and 3.5% of the
-targets. Third, Fix B helps inside the graph on every model: the interval of Δρ lies above
+the real model, which no linear prediction can follow. That is 3.0% to 5.3% of the targets at
+that distance (2.6% to 3.5% over all distances). Third, Fix B helps inside the graph on every model: the interval of Δρ lies above
 zero in every distance bin and for both target groups. The gain is largest on GPT-2 and on
 random targets (+0.31 [0.29, 0.32] on GPT-2, +0.16 on Gemma PLT, +0.10 on Gemma CLT), and it
 is smaller than at the output on both Gemma models.
@@ -718,11 +726,13 @@ tolerance on the CLT, and catastrophic misses on Gemma PLT, which the report did
 ### 4.13 Pruned circuits from unfrozen graphs
 
 The fix of §4.5 is two opt-in flags on circuit-tracer's `attribute()` (`freeze_attention`,
-`freeze_layernorm`; circuit-tracer PR #123). What a user takes from a graph is usually a pruned
+`freeze_layernorm`; proposed in circuit-tracer PR #123, closed without merging on 2 December
+2026 after this test). What a user takes from a graph is usually a pruned
 circuit, not single-edit predictions. So the question is whether circuits picked from a graph
 with the derivatives kept are more faithful. The test was pre-registered before any number
-(DECISIONS.md D10). Every graph and intervention goes through circuit-tracer itself, on the
-PR's branch (commit `8c35dc2`).
+(DECISIONS.md D10). Every graph is built by circuit-tracer itself, on the PR's branch (commit
+`8c35dc2`). Interventions run through a batched TwinLens engine (`twinlens/ct/fast.py`) that
+matches circuit-tracer's `feature_intervention` to 10⁻⁴ (`tests/test_ct.py`).
 
 **Setup.**
 - Gemma-2-2B with the 426K CLT (primary) and with the Gemma Scope PLTs.
@@ -838,7 +848,7 @@ or fades (PLT). Even there, attribution patching is as good or better.
 **Reading.** On both transcoder families, keeping the derivatives does not give better
 circuits. It gives slightly worse ones, and larger pruned graphs. Together with §4.8, this
 closes the question left open on circuit-tracer PR #123: the flags do not earn their
-complexity in circuit-tracer.
+complexity in circuit-tracer, and the PR was closed without merging on 2 December 2026.
 
 ## 5. Limitations
 

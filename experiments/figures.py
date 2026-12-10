@@ -96,8 +96,8 @@ def ladder_figure(summary: dict, out: Path) -> None:
         vals = [summary["ladder"][lv][key] for lv in levels]
         pts = [v[0] for v in vals]
         err = [
-            [p - v[1] for p, v in zip(pts, vals, strict=True)],
-            [v[2] - p for p, v in zip(pts, vals, strict=True)],
+            [max(p - v[1], 0.0) for p, v in zip(pts, vals, strict=True)],
+            [max(v[2] - p, 0.0) for p, v in zip(pts, vals, strict=True)],
         ]
         x = range(len(levels))
         ax.bar(x, pts, width=0.62, color=LADDER, edgecolor=SURFACE, linewidth=2, zorder=2)
@@ -266,7 +266,7 @@ def trust_figure(summary: dict, out: Path) -> None:
     _save(fig, out, "F4_trust")
 
 
-def make_figures(summary: dict, df, out: Path) -> None:
+def make_figures(summary: dict, out: Path) -> None:
     ladder_figure(summary, out)
     decay_figure(summary, out)
     decomposition_figure(summary, out)
@@ -302,8 +302,8 @@ def fix_figure(summary: dict, out: Path) -> None:
         vals = [fix["ladder"][lv][key] for lv in levels]
         pts = [v[0] for v in vals]
         err = [
-            [p - v[1] for p, v in zip(pts, vals, strict=True)],
-            [v[2] - p for p, v in zip(pts, vals, strict=True)],
+            [max(p - v[1], 0.0) for p, v in zip(pts, vals, strict=True)],
+            [max(v[2] - p, 0.0) for p, v in zip(pts, vals, strict=True)],
         ]
         x = list(range(len(levels)))
         for xi, lv, p in zip(x, levels, pts, strict=True):
@@ -448,8 +448,8 @@ def edges_figure(summary: dict, out: Path) -> None:
             vals = [block[f"dist={b}"][f"{lv}/spearman"] for b in bins]
             pts = [v[0] for v in vals]
             err = [
-                [p - v[1] for p, v in zip(pts, vals, strict=True)],
-                [v[2] - p for p, v in zip(pts, vals, strict=True)],
+                [max(p - v[1], 0.0) for p, v in zip(pts, vals, strict=True)],
+                [max(v[2] - p, 0.0) for p, v in zip(pts, vals, strict=True)],
             ]
             xs = [xi + (j - 1) * 0.08 for xi in x]
             ax.errorbar(
