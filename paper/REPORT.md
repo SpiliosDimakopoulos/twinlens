@@ -850,6 +850,68 @@ circuits. It gives slightly worse ones, and larger pruned graphs. Together with 
 closes the question left open on circuit-tracer PR #123: the flags do not earn their
 complexity in circuit-tracer, and the PR was closed without merging on 2 December 2026.
 
+### 4.14 Held-out prompts from public benchmarks
+
+Every single-edit number above comes from the 56 prompts we wrote. To check that they hold on
+prompts we did not choose, the sets, the filter and the analysis were fixed before any external
+number existed (DECISIONS.md D9, with the attribution-patching addition of 24 November).
+
+**Setup.**
+- Families, each pinned to a revision (`experiments/build_external_prompts.py`):
+  - `ioi`: the MIB release of the Wang et al. (2023) templates (`mib-bench/ioi`, test split);
+  - `sva`: six subject-verb agreement paradigms of BLiMP, cut before the verb;
+  - `factual`: 13 LRE factual relations (Hernandez et al., 2024);
+  - `greater_than`: the template of Hanna et al. (2023), GPT-2 only, since Gemma's tokenizer
+    splits numbers into digits.
+- Filter: the answer and a contrast token (a wrong answer of the same kind) are single tokens,
+  and the model's top-1 is the answer. The first N candidates that pass are kept, per model.
+  N is 100 per family on GPT-2 and 60 on Gemma-2-2B. BLiMP yields fewer: 39 `sva` prompts on
+  GPT-2 and 33 on Gemma. They are reported as they are; the filter was not loosened.
+- Edits, levels and seeds as in §4.1, §4.9 and §4.10. The ground truth is the real model,
+  with attention live.
+- Second target: the change of logit(answer) − logit(contrast), next to Δ log p of the answer.
+- Analysis: `experiments/analyze_external.py`, blocks `external_<model>` of `summary.json`;
+  95% cluster bootstraps over prompts (1,000, seed 0).
+- Pre-registered reading: the claim "Fix B improves ρ over today's graph" replicates on a model
+  if the interval of the paired Δρ is above zero. Attribution patching is read the same way.
+
+The first GPT-2 run lacked Fix A and Fix B: on the development prompts those levels had been
+added later by a separate script. It was discarded and the whole sweep rerun with every level,
+on the same edits, before any analysis.
+
+**GPT-2 small.** 339 prompts (100 `ioi`, 39 `sva`, 100 `factual`, 100 `greater_than`) and
+32,544 edits:
+
+| Level | ρ [95% CI] | sign agree (big) | within tol (big) | catastrophic | mean err | ρ, logit difference |
+|---|---|---|---|---|---|---|
+| Direct edges | 0.19 [0.17, 0.22] | 63.4% | 65.8% | 0.6% | 0.044 | 0.19 [0.17, 0.22] |
+| Graph today | 0.17 [0.15, 0.20] | 64.6% | 57.0% | 2.8% | 0.146 | 0.17 [0.14, 0.20] |
+| Fix A | 0.35 [0.33, 0.38] | 73.2% | 70.6% | 0.7% | 0.045 | 0.36 [0.33, 0.39] |
+| **Fix B** | **0.54 [0.53, 0.56]** | **84.5%** | **79.9%** | **0.2%** | **0.030** | **0.54 [0.53, 0.56]** |
+| Nonlinear twin | 0.54 [0.53, 0.56] | 84.6% | 79.1% | 0.8% | 0.046 | 0.55 [0.54, 0.57] |
+| Attribution patching (real GPT-2) | 0.95 [0.94, 0.95] | 97.1% | 93.2% | 0.1% | 0.010 | — |
+
+The development result replicates. Paired, Fix B − today's graph is Δρ **+0.37 [0.34, 0.39]**
+(development: 0.20 → 0.53), +20 pp [18, 22] in sign agreement and +23 pp [21, 25] within
+tolerance on big edits. On the logit difference it is +0.37 [0.35, 0.40]. The interval is above
+zero in every family:
+
+| Family | ρ, graph today | ρ, Fix B | Δρ [95% CI] | ρ, attribution patching |
+|---|---|---|---|---|
+| `ioi` (100) | −0.11 | 0.55 | +0.66 [0.62, 0.71] | 0.94 |
+| `sva` (39) | 0.14 | 0.35 | +0.21 [0.16, 0.26] | 0.96 |
+| `factual` (100) | 0.25 | 0.57 | +0.32 [0.28, 0.37] | 0.94 |
+| `greater_than` (100) | 0.36 | 0.58 | +0.22 [0.18, 0.26] | 0.95 |
+
+As on the development prompts (§4.5), the gain is largest on IOI, the attention-mediated
+circuit, where today's graph ranks effects slightly in the wrong order.
+
+Attribution patching also replicates: it is ahead of today's graph by Δρ +0.77 [0.74, 0.80] and
+of Fix B by +0.40 [0.39, 0.42] (development: +0.42), and ahead of Fix B in every family
+(smallest gap +0.36 on `greater_than`, largest +0.61 on `sva`).
+
+<!-- D9 Gemma: pending -->
+
 ## 5. Limitations
 
 - **Three models, three transcoder families.** GPT-2 small with per-layer transcoders,
