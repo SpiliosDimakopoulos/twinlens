@@ -910,7 +910,37 @@ Attribution patching also replicates: it is ahead of today's graph by Δρ +0.77
 of Fix B by +0.40 [0.39, 0.42] (development: +0.42), and ahead of Fix B in every family
 (smallest gap +0.36 on `greater_than`, largest +0.61 on `sva`).
 
-<!-- D9 Gemma: pending -->
+**Gemma-2-2B, per-layer transcoders.** 153 prompts (60 `ioi`, 33 `sva`, 60 `factual`) and
+47,676 edits, with the Gemma Scope transcoders of §4.9:
+
+| Level | ρ [95% CI] | sign agree (big) | within tol (big) | catastrophic | mean err | ρ, logit difference |
+|---|---|---|---|---|---|---|
+| Direct edges | 0.23 [0.21, 0.25] | 72.1% | 79.1% | 0.04% | 0.020 | 0.28 [0.26, 0.30] |
+| Graph today | 0.23 [0.21, 0.25] | 70.9% | 74.1% | 0.07% | 0.026 | 0.30 [0.27, 0.32] |
+| Fix A | 0.31 [0.29, 0.33] | 77.0% | 80.9% | 0.02% | 0.018 | 0.33 [0.31, 0.35] |
+| **Fix B** | **0.38 [0.37, 0.40]** | **79.8%** | **82.6%** | **0.02%** | **0.017** | **0.41 [0.39, 0.42]** |
+| Nonlinear twin | 0.26 [0.24, 0.27] | 77.0% | 72.1% | 0.08% | 0.043 | 0.27 [0.26, 0.29] |
+| Attribution patching (real Gemma) | 0.95 [0.95, 0.95] | 98.5% | 96.4% | 0.02% | 0.005 | — |
+
+The development result replicates here too. Paired, Fix B − today's graph is Δρ
+**+0.16 [0.13, 0.18]** (development: +0.15 [0.12, 0.18], 0.21 → 0.36), +9 pp [6, 12] in sign
+agreement and +8 pp [6, 11] within tolerance on big edits; on the logit difference it is
++0.11 [0.09, 0.13]. The interval is above zero in every family, though the gain is small on
+`sva`:
+
+| Family | ρ, graph today | ρ, Fix B | Δρ [95% CI] | ρ, attribution patching |
+|---|---|---|---|---|
+| `ioi` (60) | 0.12 | 0.35 | +0.23 [0.20, 0.26] | 0.95 |
+| `sva` (33) | 0.30 | 0.39 | +0.08 [0.05, 0.13] | 0.97 |
+| `factual` (60) | 0.28 | 0.42 | +0.14 [0.10, 0.18] | 0.94 |
+
+As on the development prompts, the nonlinear replacement twin is worse than Fix B (ρ 0.26
+against 0.38, mean error 2.5 times larger), and catastrophic misses are too rare on Gemma to
+separate the levels. Attribution patching replicates as well: ahead of today's graph by
+Δρ +0.72 [0.70, 0.75] and of Fix B by +0.57 [0.55, 0.58] (development: +0.60), and ahead of
+Fix B in every family by at least +0.52 (`factual`).
+
+<!-- D9 Gemma CLT: pending -->
 
 ## 5. Limitations
 
