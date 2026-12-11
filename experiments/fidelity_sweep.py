@@ -79,6 +79,8 @@ def main() -> None:
 
     if args.model == "gpt2":
         twin, modes = Twin(GPT2.load("gpt2")), TWIN_LEVELS
+        if args.prompts == "external":  # dev got Fix A/B later from extend_sweep.py (dev only)
+            modes = (*TWIN_LEVELS, *FIX_LEVELS)
     elif args.model == "gemma2":
         from twinlens.core.gemma2 import Gemma2
         from twinlens.twin.transcoders import CrossLayerTranscoderSet, GemmaScopeTranscoderSet

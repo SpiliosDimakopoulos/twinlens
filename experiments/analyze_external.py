@@ -94,6 +94,8 @@ def load(tag: str, results=RESULTS) -> tuple[pd.DataFrame, list[str]]:
     exists (checked to list the same edits in the same order)."""
     df = pd.read_parquet(results / FILES[tag])
     levels = _levels(df)
+    if missing := [lv for lv in FIX if lv not in levels]:
+        raise SystemExit(f"{FILES[tag]} lacks the levels {missing} that D9 compares")
     atp = results / ATP_FILES[tag]
     if atp.exists():
         a = pd.read_parquet(atp)
