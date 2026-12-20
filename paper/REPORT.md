@@ -29,18 +29,42 @@ with per-layer transcoders, we make 8,064 feature interventions (ablate or ampli
 prompts in 8 task families. We predict each intervention's effect with a ladder of twins, each
 unfreezing one more component of the real model, and then measure it on the real model.
 
-Six findings:
+Six findings, the first two being the ones that matter for anyone using these graphs
+(findings 3–6 diagnose why the graph fails and when):
 
-1. **The linear twin that attribution graphs describe is a weak counterfactual predictor.** Its
+1. **A gradient through the real model predicts these edits far better than any graph.**
+   Attribution patching is one backward pass through the model itself. On the same edits it
+   reaches:
+   - ρ = 0.95 on GPT-2, against 0.20 for today's graph and 0.53 for Fix B;
+   - 0.96 on Gemma-2-2B with per-layer transcoders, against 0.21 and 0.36;
+   - 0.94 with the cross-layer transcoder that circuit-tracer uses, against 0.27 and 0.40
+     (§4.8).
+
+   Sign agreement is 96–99%, and it names 82–85% of each prompt's ten most important edited
+   features, against 40–57% for the graph (§4.12). With LayerNorm scales and attention
+   patterns detached, the same gradient falls to 0.52–0.53 on every model. So the graph's
+   error has two sources: frozen derivatives, and the replacement of MLPs by transcoders. The
+   replacement costs at least as much as the frozen derivatives. Fix B removes only the
+   frozen derivatives.
+
+2. **Unfreezing does not give better circuits.** In a pre-registered test through
+   circuit-tracer itself, on Gemma-2-2B with the CLT and 60 held-out prompts, circuits ranked
+   by influence in the unfrozen graph keep slightly *less* of the model's behaviour than
+   those from today's graph. The keep-area difference is −0.033 [−0.053, −0.012], and −0.049
+   [−0.086, −0.015] with Gemma Scope transcoders (§4.13).
+
+3. **The linear twin that attribution graphs describe is a weak counterfactual predictor.** Its
    rank correlation with the real effect is ρ = 0.20 [0.14, 0.25]. On edits that measurably move
    the output, it is within tolerance only 54% [47, 60] of the time, which is worse than
    predicting "no change" (75%). It is worst on attention-mediated tasks: ρ ≈ 0.01 on IOI and
    0.07 on induction.
-2. **The error comes from two frozen components.** Frozen LayerNorm accounts for 88% of the
+
+4. **The error comes from two frozen components.** Frozen LayerNorm accounts for 88% of the
    replacement twin's clipped mean error (70–96% depending on the clip) and almost all
    catastrophic misses, which are concentrated in the first three layers. Frozen attention
    accounts for most of the remaining *ranking* error.
-3. **The fix keeps the graph linear.** Freezing a scale or a pattern drops its first-order
+
+5. **The fix keeps the graph linear.** Freezing a scale or a pattern drops its first-order
    derivative. Restoring both terms (the LayerNorm-scale Jacobian and the softmax-pattern
    Jacobian) still gives an exactly linear twin, so effects stay additive over sources. That
    linear twin matches the fully nonlinear replacement model on every metric:
@@ -56,7 +80,8 @@ Six findings:
    the gain in sign agreement does not. It replicates again on Gemma-2-2B with
    Gemma Scope transcoders (§4.9): 17,472 edits on all 26 layers, ρ 0.21 → 0.36, paired
    Δρ +0.15 [0.12, 0.18].
-4. **Failures of today's graph can be anticipated without running the real model.** A logistic
+
+6. **Failures of today's graph can be anticipated without running the real model.** A logistic
    "trust model" over nine signals computed from the clean run alone predicts whether the
    graph prediction will hold: AUROC 0.93 on held-out prompts and on held-out *task families*
    over all edits, and 0.84 on the edits with a noticeable effect, where the task is not
@@ -64,26 +89,6 @@ Six findings:
    the graph's own prediction (0.87 on noticeable edits), or its disagreement with the fixed
    graph (0.95). Among the top attribution edges with a noticeable effect, the graph is right 54% of the time overall, 71%
    on the edges the trust model clears, and 22% on those it flags.
-
-5. **A gradient through the real model predicts these edits far better than any graph.**
-   Attribution patching is one backward pass through the model itself. On the same edits it
-   reaches:
-   - ρ = 0.95 on GPT-2, against 0.20 for today's graph and 0.53 for Fix B;
-   - 0.96 on Gemma-2-2B with per-layer transcoders, against 0.21 and 0.36;
-   - 0.94 with the cross-layer transcoder that circuit-tracer uses, against 0.27 and 0.40
-     (§4.8).
-
-   Sign agreement is 96–99%, and it names 82–85% of each prompt's ten most important edited
-   features, against 40–57% for the graph (§4.12). With LayerNorm scales and attention
-   patterns detached, the same gradient falls to 0.52–0.53 on every model. So the graph's
-   error has two sources: frozen derivatives, and the replacement of MLPs by transcoders. The
-   replacement costs at least as much as the frozen derivatives. Fix B removes only the
-   frozen derivatives.
-6. **Unfreezing does not give better circuits.** In a pre-registered test through
-   circuit-tracer itself, on Gemma-2-2B with the CLT and 60 held-out prompts, circuits ranked
-   by influence in the unfrozen graph keep slightly *less* of the model's behaviour than
-   those from today's graph. The keep-area difference is −0.033 [−0.053, −0.012], and −0.049
-   [−0.086, −0.015] with Gemma Scope transcoders (§4.13).
 
 Effects in this study are small: only 9.0% of edits move the output by more than 0.05 nats and
 96 edits by more than 0.2 nats. The rank and sign results are the robust ones; the
