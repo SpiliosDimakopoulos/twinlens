@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from twinlens.verify.sampling import _split, horvitz_thompson, stratified, terciles
@@ -64,7 +65,6 @@ def test_horvitz_thompson_is_unbiased():
 
 
 def test_missed_share_is_not_available_without_positivity():
-    import pandas as pd
 
     from twinlens.verify.stats import _missed
 
@@ -74,3 +74,86 @@ def test_missed_share_is_not_available_without_positivity():
     q = _missed(df.assign(frame_complete=True))
     assert q == pytest.approx(4.0 / (2.0 + 4.0 + 3.0))
     assert np.isnan(_missed(df.assign(frame_complete=False)))
+
+
+def test_positivity_follows_the_budget():
+    from twinlens.verify.stats import _missed
+
+    layers, acts, g = population()
+    small = stratified(layers, acts, g, budget=5, seed=0)
+    n_strata = len(small.strata)
+    assert n_strata > 5 and not small.complete
+    big = stratified(layers, acts, g, budget=n_strata, seed=0)
+    assert big.complete and all(v[4] == 1 for v in big.strata.values())
+    for s, ok in ((small, False), (big, True)):
+        df = pd.DataFrame(
+            {"real": acts[s.index], "pi": s.pi, "in_graph": g[s.index], "frame_complete": ok}
+        )
+        assert np.isnan(_missed(df)) != ok
+
+
+def test_weighted_scores_estimate_the_population():
+    from twinlens.verify.stats import _rho, _sign
+
+    x = np.array([1.0, 2.0, 3.0, 4.0])
+    y = np.array([1.0, 2.0, 4.0, 3.0])
+    assert _rho(x, y, np.ones(4)) == pytest.approx(0.8)
+    # integer weights equal repeating the rows
+    w = np.array([1, 3, 1, 2])
+    assert _rho(x, y, w) == pytest.approx(_rho(np.repeat(x, w), np.repeat(y, w)), abs=1e-12)
+    p, r = np.array([1.0, -1.0, 1.0]), np.array([1.0, 1.0, 1.0])
+    assert _sign(p, r, np.array([1.0, 3.0, 1.0])) == pytest.approx(2 / 5)
+
+
+def test_summarise_pairs_sizes_and_blanks_intervals_of_missing_points():
+    from twinlens.verify.stats import summarise
+
+    rng = np.random.default_rng(0)
+    n = 24
+    base = pd.DataFrame(
+        {
+            "layer": np.arange(n) % 3,
+            "pos": 1,
+            "feature": np.arange(n),
+            "stratum": np.arange(n) % 4,
+            "pi": 0.5,
+            "in_graph": np.arange(n) % 2 == 0,
+            "frame_complete": True,
+        }
+    )
+    rows = []
+    for s in (0.0, 2.0):
+        real = rng.normal(0, 1, n)
+        rows.append(
+            base.assign(size=s, real=real, pred_atp=real + rng.normal(0, 0.3, n), pred_graph=np.nan)
+        )
+    out = summarise(pd.concat(rows), n_boot=50)
+    assert list(out["size"]) == [0.0, 2.0]
+    assert out.rho_atp_all.between(out.rho_atp_all_lo, out.rho_atp_all_hi).all()
+    assert out.rho_graph.isna().all() and out.rho_graph_lo.isna().all()
+
+
+def test_scores_need_positivity_and_bootstrap_follows_the_design():
+    from twinlens.verify.stats import _units, metrics, summarise
+
+    df = pd.DataFrame(
+        {
+            "layer": [0, 0, 1, 1, 2],
+            "pos": 1,
+            "feature": [0, 1, 2, 3, 4],
+            "stratum": [0, 0, 1, 2, 3],
+            "pi": [1.0, 1.0, 0.5, 0.2, 0.25],
+            "in_graph": True,
+            "real": [1.0, -2.0, 3.0, 0.5, -1.5],
+            "pred_atp": [1.0, -1.0, 2.0, 1.0, -1.0],
+            "pred_graph": [1.0, -1.0, 2.0, 1.0, -1.0],
+            "size": 0.0,
+        }
+    )
+    _, blocks = _units(df, None)
+    assert ("fixed", ["0/1/0", "0/1/1"]) in blocks  # fully sampled stratum: no variance
+    assert ("draw", ["1/1/2", "1/1/3", "2/1/4"]) in blocks  # singletons pooled
+    assert np.isfinite(metrics(df.assign(frame_complete=True))["rho_atp_all"])
+    m = metrics(df.assign(frame_complete=False))
+    assert np.isnan(m["rho_atp_all"]) and np.isnan(m["sign_atp"])
+    assert summarise(df.iloc[:0]).empty

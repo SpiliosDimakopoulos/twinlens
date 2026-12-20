@@ -4,7 +4,8 @@
 
 Measures time only (seconds per graph, per edit, per AtP pass), no claims: its output decides
 whether Phase 1-3 fit the compute budget. Uses only the public circuit-tracer 0.5.5 API.
-Output: ``results/pilot_verify/{rows.parquet,info.jsonl,summary.json}``; resumes per prompt.
+Output: ``results/pilot_verify/<tag>/{rows.parquet,info.jsonl,summary.json}``, ``<tag>`` naming
+the config (budget, sizes, max nodes) so runs never mix; resumes per prompt within one tag.
 """
 
 from __future__ import annotations
@@ -49,7 +50,8 @@ def main() -> None:
     from circuit_tracer import attribute
 
     torch.set_grad_enabled(True)
-    out = RESULTS / "pilot_verify"
+    sizes = "_".join(repr(float(s)) for s in args.sizes)
+    out = RESULTS / "pilot_verify" / f"b{args.budget}_s{sizes}_m{args.max_nodes}"
     out.mkdir(parents=True, exist_ok=True)
     info_path = out / "info.jsonl"
     done = set()
@@ -98,6 +100,7 @@ def main() -> None:
     summary = {
         "n_prompts": len(infos),
         "budget": args.budget,
+        "max_nodes": args.max_nodes,
         "sizes": args.sizes,
         "median_seconds_attribute": med(lambda i: i["seconds_attribute"]),
         "median_seconds_atp": med(lambda i: i["seconds"]["atp"]),

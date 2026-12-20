@@ -67,7 +67,7 @@ def verify_nodes(
     sample = stratified(feats[:, 0].numpy(), acts, in_graph, budget, seed)
     idx = sample.index
     # positivity (SEMANTICS §6): population estimates need n_h >= 1 in every non-empty stratum
-    complete = all(v[4] > 0 for v in sample.strata.values())
+    complete = sample.complete
     token = int(graph.logit_targets[target].vocab_idx)
     tokens = graph.input_tokens
     t_frame = time.perf_counter()

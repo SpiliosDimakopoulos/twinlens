@@ -20,6 +20,11 @@ class Sample:
     strata: dict  # stratum id -> (layer, tercile, in_graph, N_h, n_h)
     seed: int
 
+    @property
+    def complete(self) -> bool:
+        """Positivity (SEMANTICS §6): every non-empty stratum has at least one sampled node."""
+        return all(v[4] > 0 for v in self.strata.values())
+
 
 def terciles(values: np.ndarray) -> np.ndarray:
     """0, 1, 2 by rank within ``values`` (ties broken by order); all 0 if fewer than 3."""
@@ -37,9 +42,10 @@ def stratified(
     """Draw ``budget`` nodes without replacement, stratified by layer × activation tercile
     (within layer) × graph membership.
 
-    Allocation: the budget is split evenly between in-graph and out-of-graph nodes (when both
-    exist), then evenly over the non-empty strata of each half, capped by stratum size; what
-    a capped stratum cannot use goes to the others. ``π = n_h / N_h``.
+    Allocation: when the budget covers every non-empty stratum, each first gets one node
+    (positivity); the rest of the budget is split evenly between in-graph and out-of-graph
+    nodes (when both exist), then evenly over the strata of each half, capped by what each
+    stratum has left; what a capped stratum cannot use goes to the others. ``π = n_h / N_h``.
     """
     layers, acts, in_graph = np.asarray(layers), np.asarray(acts), np.asarray(in_graph, bool)
     n = len(layers)
@@ -57,11 +63,13 @@ def stratified(
     }
     halves = [[k for k in keys if k[2] == g] for g in (True, False)]
     halves = [h for h in halves if h]
-    alloc = dict.fromkeys(keys, 0)
-    share = _split(budget, [sum(len(members[k]) for k in h) for h in halves])
+    base = 1 if budget >= len(keys) else 0  # one per stratum first, when the budget allows
+    alloc = dict.fromkeys(keys, base)
+    room = {k: len(members[k]) - base for k in keys}
+    share = _split(budget - base * len(keys), [sum(room[k] for k in h) for h in halves])
     for h, b in zip(halves, share, strict=True):
-        for k, a in zip(h, _split(b, [len(members[k]) for k in h]), strict=True):
-            alloc[k] = a
+        for k, a in zip(h, _split(b, [room[k] for k in h]), strict=True):
+            alloc[k] += a
     rng = np.random.default_rng(seed)
     idx, sid, pi, strata = [], [], [], {}
     for s, k in enumerate(keys):

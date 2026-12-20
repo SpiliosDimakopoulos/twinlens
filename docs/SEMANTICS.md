@@ -172,17 +172,21 @@ quantity of report §4.11. It is not a test of an edge.
 ## 6. Sampling frame (plan rule 9)
 Interventions are chosen **before** any predictor is computed, from clean activations and graph
 membership only:
-- Strata: layer × activation tercile within the layer, crossed with graph membership (in the
-  pruned graph, or not).
-- Design: simple random sampling without replacement inside each stratum. Allocation: the
-  `--budget` is split evenly between in-graph and out-of-graph nodes, then evenly over the
-  non-empty strata of each half, capped by stratum size (`verify.sampling.stratified`).
+- Strata: layer × graph membership (in the pruned graph, or not) × activation tercile, the
+  terciles computed within each layer × membership cell.
+- Design: simple random sampling without replacement inside each stratum. Allocation: when the
+  `--budget` is at least the number of non-empty strata, each stratum first gets one node; the
+  rest is split evenly between in-graph and out-of-graph nodes, then evenly over the strata of
+  each half, capped by stratum size (`verify.sampling.stratified`).
   Inclusion probability `π_i = n_h / N_h`, stored per row with the seed.
 - Positivity: population estimates need `n_h ≥ 1` in every non-empty stratum. With a budget
   below the number of non-empty strata they are reported as not available, never computed.
 - Population totals are Horvitz–Thompson estimates `Σ_sampled |E_i| / π_i`. The *missed* share
   (of `Σ |E_α|`, carried by nodes outside the graph) is a ratio of two such totals:
   `q̂ = Σ_sampled 1(i ∉ G) |E_i| / π_i  /  Σ_sampled |E_i| / π_i`.
+- Predictor scores are design-weighted with `w_i = 1/π_i`: sign agreement is a weighted share,
+  Spearman ρ is the weighted Pearson correlation of weighted mid-ranks (each node's estimated
+  population rank), so both estimate the population value, not the sample's.
 - Predictor scores over the whole frame treat an out-of-graph node as the graph predicting
   nothing (reported separately from a predicted 0); scores over in-graph nodes only are
   labelled as such.
