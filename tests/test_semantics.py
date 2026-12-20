@@ -64,7 +64,9 @@ def test_i1_live_value_after_an_upstream_edit_is_a_no_op(model):
     with special_ids(model, [0]):
         # the pair whose downstream activation the upstream edit moves the most, so that an
         # implementation which subtracts the clean activation instead of the live one fails
-        pairs = [(u, d) for u in feats if u[0] == 0 for d in feats if d[0] == last and d[1] >= u[1]]
+        # downstream at the last position, else a last-layer edit never reaches the output
+        P = PROMPT.shape[0]
+        pairs = [(u, d) for u in feats if u[0] == 0 for d in feats if d[0] == last and d[1] == P - 1]
         up, down, live = max(
             ((u, d, _live_activation(model, u, 3 * a0[u], d)) for u, d in pairs[:40]),
             key=lambda x: abs(x[2] - a0[x[1]]),
@@ -113,8 +115,9 @@ def test_i2_known_effect_at_the_last_layer(model):
     d = dec.reshape(-1, model.cfg.d_model)[-1]  # PLT: its only row; CLT: the l → L-1 row
 
     def by_hand(x):
-        w = model.ln_final.w.double()
-        n = x / torch.sqrt((x**2).mean() + model.cfg.eps) * w
+        n = x / torch.sqrt((x**2).mean() + model.cfg.eps)
+        if hasattr(model.ln_final, "w"):  # RMSNormPre (weights folded into W_U) has none
+            n = n * model.ln_final.w.double()
         z = n @ model.W_U.double() + model.b_U.double()
         return z[TARGET] - z.mean()
 
@@ -125,10 +128,16 @@ def test_i2_known_effect_at_the_last_layer(model):
 
 def test_i3_finite_difference_matches_attribution_patching(model):
     feats, a0 = active(model)
-    pick = feats[:: max(1, len(feats) // 8)][:8]
     eps = 1e-2
     with special_ids(model, [0]):
         grads = real_gradient(model, PROMPT, TARGET)
+        # the two largest |AtP| nodes of each layer: spread over layers, and (unlike an evenly
+        # spaced pick, which lands on positions that cannot reach the output) not all ~0
+        allu = atp_per_unit(model, grads, feats)
+        pick = []
+        for layer in sorted({f[0] for f in feats}):
+            ix = [i for i, f in enumerate(feats) if f[0] == layer]
+            pick += [feats[i] for i in sorted(ix, key=lambda i: -abs(allu[i]))[:2]]
         per_unit = atp_per_unit(model, grads, pick)
         eng = Intervener(model, PROMPT, pick)
         n = len(pick)
@@ -141,3 +150,55 @@ def test_i3_finite_difference_matches_attribution_patching(model):
     assert len({f[0] for f in pick}) > 1
     assert (np.abs(fd) > 2e-2).sum() >= len(pick) / 2, "too few non-trivial derivatives"
     np.testing.assert_allclose(fd, per_unit, rtol=2e-2, atol=2e-3)
+
+
+def test_i2b_clt_cross_layer_injection_matches_an_independent_forward():
+    """A CLT layer-0 edit adds Δ·d_{0→j} to the MLP output of every layer j at the node's
+    position. Rebuild that with plain hooks on ``hook_mlp_out`` (no intervention code); then
+    keep only the last-layer decoder row and check the edit still moves the output."""
+    model = tiny_clt()
+    L = model.cfg.n_layers
+    feats, a0 = active(model)
+    cands = [f for f in feats if f[0] == 0]
+    assert cands, "no active layer-0 feature"
+    f = max(cands, key=lambda g: (g[1], a0[g]))  # latest position, then largest activation
+    _, p, k = f
+    v = 3.0 * a0[f]
+    W = model.transcoders.W_dec[0]  # [F, n_out = L, d]
+    assert W.shape[1] == L
+
+    def by_hooks(rows: torch.Tensor) -> torch.Tensor:
+        def add(j):
+            def hook(x, hook):
+                x = x.clone()
+                x[0, p] += (v - a0[f]) * rows[j].to(x.dtype)
+                return x
+
+            return hook
+
+        with torch.no_grad(), model.hooks(fwd_hooks=[(f"blocks.{j}.hook_mlp_out", add(j)) for j in range(L)]):
+            return model(PROMPT.reshape(1, -1))[0, -1].float()
+
+    with special_ids(model, [0]):
+        got = Intervener(model, PROMPT, [f]).run(torch.tensor([[v]]))[0]
+    want = by_hooks(W[k].detach().double())
+    assert (want - plain_logits(model)).abs().max() > 1e-2, "the injection is too small to test"
+    # the rows before the last layer matter here, so an engine that injects only the final
+    # row (or only the source layer's row) cannot pass
+    rows = W[k].detach().double()
+    for keep in (L - 1, 0):
+        only = torch.zeros_like(rows)
+        only[keep] = rows[keep]
+        assert (want - by_hooks(only)).abs().max() > 1e-2, f"row {keep} alone gives the same output"
+    torch.testing.assert_close(got, want, rtol=0, atol=1e-4)
+
+    # only the last-layer row non-zero: the edit still reaches the output, and only through it
+    saved = W.data[k].clone()
+    try:
+        W.data[k, :-1] = 0
+        with special_ids(model, [0]):
+            got = Intervener(model, PROMPT, [f]).run(torch.tensor([[v]]))[0]
+        assert (got - plain_logits(model)).abs().max() > 1e-3
+        torch.testing.assert_close(got, by_hooks(W[k].detach().double()), rtol=0, atol=1e-4)
+    finally:
+        W.data[k] = saved
