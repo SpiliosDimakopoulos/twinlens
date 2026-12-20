@@ -57,7 +57,7 @@ def stratified(
     }
     halves = [[k for k in keys if k[2] == g] for g in (True, False)]
     halves = [h for h in halves if h]
-    alloc = {k: 0 for k in keys}
+    alloc = dict.fromkeys(keys, 0)
     share = _split(budget, [sum(len(members[k]) for k in h) for h in halves])
     for h, b in zip(halves, share, strict=True):
         for k, a in zip(h, _split(b, [len(members[k]) for k in h]), strict=True):

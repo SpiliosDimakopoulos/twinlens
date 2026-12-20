@@ -35,7 +35,10 @@ def population(model, graph):
     sel = graph.selected_features.long()
     graph_row = torch.full((len(feats),), -1, dtype=torch.long)
     graph_row[sel] = torch.arange(len(sel))
-    zero = torch.as_tensor(list(getattr(model, "zero_positions", []) or []), dtype=torch.long)
+    zp = getattr(model, "zero_positions", None)  # circuit-tracer 0.5.5: a slice, e.g. slice(0, 1)
+    if isinstance(zp, slice):
+        zp = range(*zp.indices(int(graph.n_pos)))
+    zero = torch.as_tensor(list(zp or []), dtype=torch.long)
     keep = (acts != 0) & ~torch.isin(feats[:, 1], zero)
     return feats[keep], acts[keep].numpy(), (graph_row[keep] >= 0).numpy(), graph_row[keep]
 
@@ -63,6 +66,8 @@ def verify_nodes(
     feats, acts, in_graph, graph_row = population(model, graph)
     sample = stratified(feats[:, 0].numpy(), acts, in_graph, budget, seed)
     idx = sample.index
+    # positivity (SEMANTICS §6): population estimates need n_h >= 1 in every non-empty stratum
+    complete = all(v[4] > 0 for v in sample.strata.values())
     token = int(graph.logit_targets[target].vocab_idx)
     tokens = graph.input_tokens
     t_frame = time.perf_counter()
@@ -100,6 +105,7 @@ def verify_nodes(
                     "in_graph": bool(in_graph[idx[r]]),
                     "stratum": int(sample.stratum[r]),
                     "pi": float(sample.pi[r]),
+                    "frame_complete": complete,
                     "size": s,
                     "delta": d,
                     "pred_graph": d * g_unit[r],
@@ -121,6 +127,7 @@ def verify_nodes(
         "seed": int(seed),
         "sizes": list(sizes),
         "strata": {int(k): list(v) for k, v in sample.strata.items()},
+        "positivity": complete,
         "n_edits": int(n * len(sizes)),
         "seconds": {
             "frame": t_frame - t0,

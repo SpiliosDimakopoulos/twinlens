@@ -28,7 +28,10 @@ def _sign(p, r) -> float:
 
 
 def _missed(df) -> float:
-    """Horvitz–Thompson share of Σ|real| carried by active features the graph left out."""
+    """Horvitz–Thompson share of Σ|real| carried by active features the graph left out; NaN
+    ("not available") when a non-empty stratum went unsampled, i.e. positivity fails."""
+    if "frame_complete" in df and not df["frame_complete"].all():
+        return float("nan")
     w = np.abs(df["real"].to_numpy())
     pi = df["pi"].to_numpy()
     total = horvitz_thompson(w, pi)
@@ -77,7 +80,7 @@ def summarise(
                 continue
             b = np.array([x[k] for x in boots], dtype=float)
             b = b[np.isfinite(b)]
-            lo, hi = (np.percentile(b, [2.5, 97.5]) if len(b) else (np.nan, np.nan))
+            lo, hi = np.percentile(b, [2.5, 97.5]) if len(b) else (np.nan, np.nan)
             rec[f"{k}_lo"], rec[f"{k}_hi"] = float(lo), float(hi)
         out.append(rec)
     return pd.DataFrame(out)

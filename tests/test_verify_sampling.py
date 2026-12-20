@@ -61,3 +61,16 @@ def test_horvitz_thompson_is_unbiased():
         for s in (stratified(layers, acts, g, 48, seed=k) for k in range(400))
     ]
     assert np.mean(est) == pytest.approx(y.sum(), rel=0.03)
+
+
+def test_missed_share_is_not_available_without_positivity():
+    import pandas as pd
+
+    from twinlens.verify.stats import _missed
+
+    df = pd.DataFrame(
+        {"real": [1.0, 2.0, 3.0], "pi": [0.5, 0.5, 1.0], "in_graph": [True, False, True]}
+    )
+    q = _missed(df.assign(frame_complete=True))
+    assert q == pytest.approx(4.0 / (2.0 + 4.0 + 3.0))
+    assert np.isnan(_missed(df.assign(frame_complete=False)))
