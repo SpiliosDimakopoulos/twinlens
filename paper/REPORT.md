@@ -40,12 +40,12 @@ Six findings, the first two being the ones that matter for anyone using these gr
    - 0.94 with the cross-layer transcoder that circuit-tracer uses, against 0.27 and 0.40
      (§4.8).
 
-   Sign agreement is 96–99%, and it names 82–85% of each prompt's ten most important edited
-   features, against 40–57% for the graph (§4.12). With LayerNorm scales and attention
+   Sign agreement is 96–99%, and on average it names 82–85% of a prompt's ten most important
+   edited features, against 40–57% for the graph (§4.12). With LayerNorm scales and attention
    patterns detached, the same gradient falls to 0.52–0.53 on every model. So the graph's
-   error has two sources: frozen derivatives, and the replacement of MLPs by transcoders. The
-   replacement costs at least as much as the frozen derivatives. Fix B removes only the
-   frozen derivatives.
+   error has two sources: frozen derivatives, and the replacement of MLPs by transcoders. Both
+   cost a large share of the rank agreement; how much each costs depends on which one is
+   removed first. Fix B removes only the frozen derivatives.
 
 2. **Unfreezing does not give better circuits.** In a pre-registered test through
    circuit-tracer itself, on Gemma-2-2B with the CLT and 60 held-out prompts, circuits ranked
@@ -59,7 +59,7 @@ Six findings, the first two being the ones that matter for anyone using these gr
    predicting "no change" (75%). It is worst on attention-mediated tasks: ρ ≈ 0.01 on IOI and
    0.07 on induction.
 
-4. **The error comes from two frozen components.** Frozen LayerNorm accounts for 88% of the
+4. **Within the replacement model, the error comes from two frozen components.** Frozen LayerNorm accounts for 88% of the
    replacement twin's clipped mean error (70–96% depending on the clip) and almost all
    catastrophic misses, which are concentrated in the first three layers. Frozen attention
    accounts for most of the remaining *ranking* error.

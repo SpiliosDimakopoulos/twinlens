@@ -29,6 +29,23 @@ jobs:
       - run: pip install -e . --no-deps
       - run: ruff check twinlens server tests experiments
       - run: pytest -q --timeout=900
+  semantics:
+    # docs/SEMANTICS.md invariants and the circuit-tracer parity tests. circuit-tracer is not in
+    # the lock file, so the python job skips these; here they must run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock.txt
+      - run: pip install -r requirements.lock.txt
+      - run: pip install "circuit-tracer==0.5.5" scipy
+      - run: pip install -e . --no-deps
+      - run: python -c "import circuit_tracer"
+      - run: pytest -q --timeout=900 tests/test_semantics.py tests/test_ct.py
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 20

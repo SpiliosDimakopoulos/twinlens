@@ -4,25 +4,27 @@
 
 **Does your attribution graph tell the truth under intervention, and at what edit size does it
 stop?** An attribution graph explains a prediction with arrows: "this internal feature pushes the
-answer up by this much". TwinLens tests those arrows with real interventions: it switches each
-feature off (or amplifies it) in the real model and compares the graph's predicted effect with
-the measured one.
+answer up by this much". TwinLens tests what the graph predicts for each feature's effect on the
+output with real interventions: it switches the feature off (or amplifies it) in the real model
+and compares the predicted change in the answer with the measured one.
 
-Three results, from 8,064 edits on GPT-2 small and 17,472 on Gemma-2-2B:
+Three results, from 8,064 edits (ablate or amplify ×2) on GPT-2 small, and 17,472 (per-layer
+transcoders) and 17,466 (cross-layer transcoder) on Gemma-2-2B:
 
-1. **A plain gradient through the real model beats every graph.** Attribution patching (one
-   backward pass) ranks the edits at Spearman ρ 0.95 on GPT-2, 0.96 on Gemma-2-2B with per-layer
+1. **A plain gradient through the real model beats every graph we tested.** Attribution
+   patching (one backward pass per prompt and answer) ranks the edits at Spearman ρ 0.95 on GPT-2, 0.96 on Gemma-2-2B with per-layer
    transcoders and 0.94 with the cross-layer transcoder circuit-tracer uses. Today's graphs reach
    0.20–0.27, and the best linear graph we could build 0.36–0.53.
-2. **Better edge predictions did not give better circuits.** In a pre-registered test through
-   circuit-tracer (Gemma-2-2B, 60 held-out prompts), circuits pruned from the more accurate graph
-   kept slightly *less* of the model's behaviour (keep-area −0.033 [−0.053, −0.012]). Per-edge
-   accuracy and circuit faithfulness are different questions; each needs its own check.
-3. **The transcoder is a bottleneck.** Hold LayerNorm and attention fixed but keep the real
+2. **Better predictions of single-feature effects did not give better circuits.** In a
+   pre-registered test through circuit-tracer (Gemma-2-2B, 60 held-out prompts), circuits ranked
+   by influence in the more accurate graph kept slightly *less* of the model's behaviour
+   (keep-area −0.033 [−0.053, −0.012]). Per-feature accuracy and circuit faithfulness are
+   different questions; each needs its own check.
+3. **The transcoder is a bottleneck too.** Hold LayerNorm and attention fixed but keep the real
    MLPs, and the gradient falls to ρ 0.52–0.53 on every model: still far above today's graphs,
    which also swap the MLPs for transcoders. Frozen derivatives and the transcoder replacement
-   each cost a large share of the accuracy, so a graph cannot be validated by looking at the
-   graph alone.
+   both cost a large share of the accuracy (how much each depends on which is removed first),
+   so a graph cannot be validated by looking at the graph alone.
 
 So the useful question is not "is this graph right?" but "which of its claims survive a real
 intervention?". The next version of TwinLens answers it as a tool: `twinlens verify` (check a
@@ -92,18 +94,19 @@ and Gemma-2-2B. Full write-up: [report](https://spiliosdimakopoulos.github.io/tw
 
 - **Attribution patching on three configurations.** ρ 0.95 (GPT-2), 0.96 (Gemma-2-2B, Gemma
   Scope transcoders), 0.94 (Gemma-2-2B, the cross-layer transcoder circuit-tracer uses), against
-  0.20–0.27 for today's graph. It names 82–85% of each prompt's ten most important edited
-  features, against 40–57% for the graph. Report §4.8–4.10, §4.12.
+  0.20–0.27 for today's graph. On average it names 82–85% of a prompt's ten most important
+  edited features, against 40–57% for the graph. Report §4.8–4.10, §4.12.
 - **Circuits (pre-registered, DECISIONS.md D10).** On Gemma-2-2B with 60 held-out prompts,
   circuits pruned from graphs that keep the two derivatives are slightly *less* faithful than
   today's, and larger: keep-area R3 − R1 is −0.033 [−0.053, −0.012] with the cross-layer
   transcoder and −0.049 [−0.086, −0.015] with the per-layer transcoders. Report §4.13.
-- **Where it breaks: large edits.** Every predictor here is linear in the edit size, and the
+- **Where it breaks: large edits.** Every predictor here (graph, Fix B, attribution patching)
+  is linear in the edit size, and the
   real effects are not. On the cross-layer transcoder, attribution patching falls from ρ 0.83
   at twice a feature's clean activation to 0.35 at ten times it, and today's graph ranks
   steering edits (×2 and up) in the wrong direction (report §4.13, dose). Large edits are where
-  steering happens, and no cheap predictor we tested holds there.
-- **Small effects.** Most edits in this study move the answer very little (9% by more than
+  steering happens, and no cheap predictor we tested stays above ρ 0.35 at ×10.
+- **Small effects.** Most GPT-2 edits move the answer very little (9% by more than
   0.05 nats), so rank and sign are the robust results.
 
 ### Diagnosis: why the graph fails
