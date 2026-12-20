@@ -16,6 +16,7 @@ import torch
 ct = pytest.importorskip("circuit_tracer")
 
 from test_ct import PROMPT, TARGET, special_ids, tiny_clt, tiny_llama  # noqa: E402
+
 from twinlens.ct.audit import atp_per_unit, real_gradient  # noqa: E402
 from twinlens.ct.fast import Intervener  # noqa: E402
 
@@ -52,7 +53,9 @@ def test_i1_zero_edit_identity(model):
     ref = plain_logits(model)
     with special_ids(model, [0]):
         eng = Intervener(model, PROMPT, feats)
-        out = eng.run(torch.stack([torch.full((len(feats),), NAN), torch.tensor([a0[f] for f in feats])]))
+        out = eng.run(
+            torch.stack([torch.full((len(feats),), NAN), torch.tensor([a0[f] for f in feats])])
+        )
     torch.testing.assert_close(out[0], ref, rtol=0, atol=1e-5)
     torch.testing.assert_close(out[1], ref, rtol=0, atol=1e-5)
 
@@ -66,7 +69,9 @@ def test_i1_live_value_after_an_upstream_edit_is_a_no_op(model):
         # implementation which subtracts the clean activation instead of the live one fails
         # downstream at the last position, else a last-layer edit never reaches the output
         P = PROMPT.shape[0]
-        pairs = [(u, d) for u in feats if u[0] == 0 for d in feats if d[0] == last and d[1] == P - 1]
+        pairs = [
+            (u, d) for u in feats if u[0] == 0 for d in feats if d[0] == last and d[1] == P - 1
+        ]
         up, down, live = max(
             ((u, d, _live_activation(model, u, 3 * a0[u], d)) for u, d in pairs[:40]),
             key=lambda x: abs(x[2] - a0[x[1]]),
@@ -74,7 +79,9 @@ def test_i1_live_value_after_an_upstream_edit_is_a_no_op(model):
         assert abs(live - a0[down]) > 1e-2, "no upstream edit moves a downstream feature"
         only_up = Intervener(model, PROMPT, [up]).run(torch.tensor([[3 * a0[up]]]))
         both = Intervener(model, PROMPT, [up, down]).run(torch.tensor([[3 * a0[up], live]]))
-        clean_down = Intervener(model, PROMPT, [up, down]).run(torch.tensor([[3 * a0[up], a0[down]]]))
+        clean_down = Intervener(model, PROMPT, [up, down]).run(
+            torch.tensor([[3 * a0[up], a0[down]]])
+        )
     torch.testing.assert_close(both, only_up, rtol=0, atol=1e-4)
     # and the test can tell the two apart: the clean value is a real edit here
     assert (clean_down - only_up).abs().max() > 1e-3
@@ -176,7 +183,10 @@ def test_i2b_clt_cross_layer_injection_matches_an_independent_forward():
 
             return hook
 
-        with torch.no_grad(), model.hooks(fwd_hooks=[(f"blocks.{j}.hook_mlp_out", add(j)) for j in range(L)]):
+        with (
+            torch.no_grad(),
+            model.hooks(fwd_hooks=[(f"blocks.{j}.hook_mlp_out", add(j)) for j in range(L)]),
+        ):
             return model(PROMPT.reshape(1, -1))[0, -1].float()
 
     with special_ids(model, [0]):
