@@ -1,0 +1,16 @@
+{
+  "n_prompts": 10,
+  "budget": 64,
+  "max_nodes": 4096,
+  "sizes": [
+    0.0,
+    10.0
+  ],
+  "median_seconds_attribute": 215.6670162677765,
+  "median_seconds_atp": 3.93156283299993,
+  "median_seconds_per_edit": 0.30814976805859384,
+  "median_n_active": 2565.5,
+  "median_n_strata": 78.0,
+  "median_strata_unsampled": 14.0,
+  "seconds_load": 112.32205128669739
+}

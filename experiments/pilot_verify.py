@@ -41,7 +41,7 @@ def prompts(n: int) -> list[dict]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=20)
-    ap.add_argument("--budget", type=int, default=32)
+    ap.add_argument("--budget", type=int, default=160)  # >= #strata (26 layers x 3 x 2)
     ap.add_argument("--sizes", type=float, nargs="+", default=[0.0, 10.0])
     ap.add_argument("--max-nodes", type=int, default=4096)
     ap.add_argument("--batch-size", type=int, default=256)
