@@ -30,8 +30,8 @@ from twinlens.ct.fast import Intervener
 @contextmanager
 def real_model(model):
     """Temporarily remove the replacement model's permanent hooks, which detach the MLP path
-    and the norms, so a backward pass is a gradient of the real model. Restored on exit."""
-    flags = (model.freeze_attention, model.freeze_layernorm)
+    and the norms, so a backward pass is a gradient of the real model. Restored on exit by
+    re-running the same hook setup the released circuit-tracer (0.5.5) runs in its constructor."""
     model.reset_hooks(including_permanent=True)
     try:
         yield model
@@ -39,7 +39,6 @@ def real_model(model):
         model.reset_hooks(including_permanent=True)
         model._configure_gradient_flow()
         model.setup()
-        model.set_gradient_flow(*flags)
 
 
 def load(model_name: str, transcoders: str, hf_model: str | None = None):
