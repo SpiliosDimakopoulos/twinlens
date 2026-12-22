@@ -6,16 +6,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 
 pytest.importorskip("circuit_tracer")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
 
+import analyze_context as ac  # noqa: E402
 import context_sweep as cs  # noqa: E402
 from test_ct import PROMPT, TARGET, special_ids, tiny_clt, tiny_llama  # noqa: E402
 
 from twinlens.ct.audit import real_model  # noqa: E402
+from twinlens.ct.fast import Intervener  # noqa: E402
 from twinlens.ct.gates import Gates, activations_at  # noqa: E402
 
 DONORS = [torch.tensor([0, 7, 4, 1, 2, 5, 6, 8]), torch.tensor([0, 7, 1])]
@@ -23,7 +26,8 @@ ARGS = {
     "max_nodes": None,
     "batch_size": 64,
     "nominate": 3,
-    "contexts": 2,
+    "densities": [0.1, 0.5],
+    "draws": 2,
     "sample": 5,
     "chunk": 16,
 }
@@ -57,15 +61,95 @@ def test_run_prompt(model):
     assert (s[s.baseline == "zero"].base == 0).all() and (
         s[s.baseline == "resample"].base != 0
     ).any()
-    np.testing.assert_allclose(s.exact_ctx, s[["ctx0", "ctx1"]].mean(axis=1), rtol=1e-5)
-    assert {"greedy", "exact_ctx", "exact_dense", "layer_ig5", "eapig_inputs"} <= set(c.score)
+    for w in ("on10", "on50", "on90"):
+        both = s[[f"{w}_0", f"{w}_1"]].mean(axis=1)
+        np.testing.assert_allclose(s[f"exact_{w}"], both, rtol=1e-5)
+        assert f"exact_{w}" in set(c.score)
+    assert {"greedy", "layer_ig5", "eapig_inputs"} <= set(c.score)
+    assert "half" in s and "half" not in set(c.score)  # a measurement, not a ranking
+    # the analysis reads what the sweep writes
+    e = ac.ends(s)
+    assert ac.densities(s) == ["on10", "on50", "on90"] and len(e) == 6
+    assert np.isfinite(e.fit).all()
+    assert {"pid", "baseline", "50%"} <= set(ac.midpoint(s))
+    assert len(ac.paired(c.assign(loss=c.m), "exact_clean", "exact_on10"))
     assert (c.donor_n_pos == len(PROMPT)).all()  # the equal-length donor wins
     assert not s.nominated_by.str.contains("random|exact").any()
 
 
+def test_donor_only_features_are_background(model):
+    """Off = the whole donor run; its own features are never ranked, sampled or put in a circuit."""
+    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
+    args = SimpleNamespace(**ARGS | {"greedy": 0, "nominate": 1000, "sample": 1000})
+    res = cs.run_prompt(model, p | {"donors": DONORS[:1]}, args)
+    feats = feats_of(model)
+    _, emb = activations_at(model, DONORS[0], feats[:0])
+    run = cs.active_under(model, PROMPT, emb)
+    extra = sorted(set(run) - set(feats))
+    assert extra  # else this test says nothing
+    assert set(run) == set(cs.active_under(model, DONORS[0], emb))
+    for kind in ("scores", "sample"):
+        got = res[kind].query("baseline == 'resample'")[["layer", "pos", "feature"]]
+        assert set(map(tuple, got.to_numpy().tolist())) == set(feats)
+    c = res["circuits"].set_index("baseline")
+    assert (c.n_background["resample"] == len(extra)).all() and (c.n_background["zero"] == 0).all()
+    np.testing.assert_allclose(c.reach_m["zero"], c.full_m["zero"], atol=1e-5)
+    # the empty circuit against the reference engine, every feature of either run at donor values
+    both = feats + extra
+    values = torch.tensor([[run.get(f, 0.0) for f in both]])
+    some = values.clone()
+    some[0, : len(feats)] = torch.nan
+    ref = metric(Intervener(model, PROMPT, both).run(torch.cat([values, some])))
+    assert c.none_m["resample"].iloc[0] == pytest.approx(float(ref[0]), abs=1e-3)
+    assert c.reach_m["resample"].iloc[0] == pytest.approx(float(ref[1]), abs=1e-3)
+    assert abs(float(ref[1] - c.full_m["resample"].iloc[0])) > 1e-4
+
+
+def _scores(**cols):
+    d = pd.DataFrame(cols).assign(pid="x-00", baseline="zero")
+    return d.assign(path20=d.exact_clean, atp_base=d.exact_clean)
+
+
+def test_reliability_of_known_draws():
+    x = np.arange(12.0)
+    s = _scores(exact_clean=x, on1_0=x, on1_1=x, on5_0=x, on5_1=-x, on9_0=x, on9_1=0 * x)
+    same, reverse = ac.reliability(s, "on1").iloc[0], ac.reliability(s, "on5").iloc[0]
+    assert same.agree == same.top5 == same.top10 == 1 and np.isnan(same.top30)  # pool of 12
+    assert reverse.agree == -1 and reverse.top5 == 0
+    with np.errstate(all="ignore"):
+        assert np.isnan(ac.reliability(s, "on9").iloc[0].agree)  # a constant draw has no ranking
+    assert ac.top(np.zeros(9), 3) == {0, 1, 2}  # ties as in the sweep's stable sort
+
+
+def test_blend_of_the_ends_is_judged_on_another_draw():
+    rng = np.random.default_rng(0)
+    a, b, noise = rng.normal(size=(3, 40)), rng.normal(size=40), rng.normal(size=(2, 40))
+    s = _scores(exact_clean=a[0], exact_restore=b, on1_0=a[0] + b, on1_1=a[0] + b)
+    s = s.assign(exact_on1=a[0] + b, exact_on5=noise.mean(0), on5_0=noise[0], on5_1=noise[1])
+    e = ac.ends(s).set_index("where")
+    assert e.fit["on1"] > 0.999 > e.clean["on1"]  # the two ends explain it, one alone does not
+    assert abs(e.fit["on5"]) < 0.35  # nothing to explain
+    c = ac.ceiling(ac.ends(s.assign(on5_1=-noise[0]))).ceiling
+    assert c["zero", "on1"] == 1 and np.isnan(c["zero", "on5"])
+
+
+def test_midpoint_shares():
+    s = _scores(exact_clean=np.array([1, -1, 1, 1, 0.01]), half=np.array([0.5, -0.5, 1.5, -1, 9]))
+    m = ac.midpoint(s).iloc[0]
+    assert (m["count"], m["50%"], m.below0, m.above1) == (4, 0.5, 0.25, 0.25)
+
+
+def test_greedy_approaches_the_clean_value():
+    """On an additive game with a harmful overshoot, the closest value wins, not the largest."""
+    w = torch.tensor([5.0, 2.0, -1.0, 0.5])
+    game = SimpleNamespace(n=4, values=lambda rows, metric, chunk: rows @ w)
+    assert cs.greedy(game, [0, 1, 2, 3], None, 2.5, 2, 16) == [1, 3]
+
+
 def test_run_prompt_with_a_shorter_donor(model):
     p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
-    res = cs.run_prompt(model, p | {"donors": DONORS[1:]}, SimpleNamespace(**ARGS))
+    res = cs.run_prompt(model, p | {"donors": DONORS[1:]}, SimpleNamespace(**ARGS | {"greedy": 0}))
+    assert "greedy" not in set(res["circuits"].score)
     s = res["scores"].query("baseline == 'resample'")
     assert np.isfinite(s.select_dtypes("number").to_numpy()).all()
     # positions with no donor counterpart, and nothing changed before them, keep their activation
@@ -76,12 +160,16 @@ def test_run_prompt_with_a_shorter_donor(model):
 
 
 def test_contexts_are_paired_and_stable():
-    a = cs.draw_contexts(range(0, 400, 2), 400, 8, 1)
-    assert [len(x) for x in a] == [3, 10, 30, 100] * 2
-    assert a[:4] == cs.draw_contexts(range(0, 400, 2), 400, 4, 1)  # more draws move none
-    assert max(len(x) for x in cs.draw_contexts(range(20), 400, 4, 1)) == 10
-    small = cs.draw_contexts(range(0, 200, 2), 400, 1, 1)[0]
-    assert [i for i in a[0] if i < 200] == [i for i in small if i in a[0]]  # one order, two pools
+    a = cs.draw_contexts(400, [0.01, 0.1, 0.5], 4, 1)
+    assert list(a) == ["on1", "on10", "on50", "on90", "on99"]
+    assert [int(x[0].sum()) for x in a.values()] == [4, 40, 200, 360, 396]
+    b = cs.draw_contexts(400, [0.1], 2, 1)
+    assert torch.equal(a["on10"][:2], b["on10"])  # more draws or densities move none
+    assert torch.equal(a["on90"], 1 - a["on10"])
+    assert (a["on1"] <= a["on10"]).all() and (a["on10"] <= a["on50"]).all()  # nested
+    assert not torch.equal(a["on50"][0], 1 - a["on50"][1])
+    tiny = cs.draw_contexts(8, [0.01, 0.1, 0.5], 1, 1)  # never one of the two ends
+    assert all(0 < int(x.sum()) < 8 for x in tiny.values())
 
 
 def test_marginals_match_brute_force(model):
@@ -95,8 +183,9 @@ def test_marginals_match_brute_force(model):
             g[0, list(on)] = 1
             return float(gates.values(g, metric)[0])
 
-        sparse = cs.marginals(gates, pool, metric, [T], 16, dense=False)[0]
-        dense = cs.marginals(gates, pool, metric, [T], 16, dense=True)[0]
+        S = torch.zeros(len(feats))
+        S[T] = 1
+        sparse, dense = cs.marginals(gates, pool, metric, torch.stack([S, 1 - S]), 16)
         off = set(range(len(feats))) - set(T)
         for i in pool:
             rest = set(T) - {i}
@@ -120,7 +209,12 @@ def test_fingerprint_and_approved_run():
         SimpleNamespace(**args | {"chunk": 4, "per_family": 2}),
         SimpleNamespace(**args | {"nominate": 99}),
     )
-    assert cs.fingerprint(a) == cs.fingerprint(same) != cs.fingerprint(other)
+    assert cs.fingerprint(a) == cs.fingerprint(same)
+    knobs = {"nominate": 99, "densities": [0.1], "draws": 3, "greedy": 1, "baselines": ["zero"]}
+    knobs |= {"sample": 6, "max_nodes": 7}
+    assert set(knobs) == set(cs.SETTINGS)
+    for k, v in knobs.items():
+        assert cs.fingerprint(SimpleNamespace(**args | {k: v})) != cs.fingerprint(a), k
     doc = json.dumps(
         {"settings": {k: args[k] for k in (*cs.SETTINGS, "per_family")}, "revisions": {"a": {}}}
     )
@@ -191,7 +285,7 @@ def test_splits_do_not_share_donors():
 
 
 def test_test_split_is_refused_until_frozen(tmp_path):
-    for f in cs.FROZEN:
+    for f in (*cs.FROZEN, *cs.ANALYSIS):
         (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / f).write_text("code")
     doc, stamp = tmp_path / "DECISIONS.md", tmp_path / "experiments" / "d11_stamp.json"

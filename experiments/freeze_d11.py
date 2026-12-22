@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from context_sweep import FROZEN, ROOT, d11_config, d11_section, frozen_hashes
+from context_sweep import ANALYSIS, FROZEN, ROOT, d11_config, d11_section, frozen_hashes
 
 
 def git(*args: str) -> str:
@@ -20,7 +20,7 @@ def git(*args: str) -> str:
 
 
 def main() -> None:
-    files = ("DECISIONS.md", *FROZEN)
+    files = ("DECISIONS.md", *FROZEN, *ANALYSIS)
     if dirty := git("status", "--porcelain", "--", *files):
         raise SystemExit(f"not frozen, uncommitted changes:\n{dirty}")
     if (section := d11_section(git("show", "HEAD:DECISIONS.md"))) is None:
