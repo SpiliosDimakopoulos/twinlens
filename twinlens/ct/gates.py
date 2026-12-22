@@ -10,10 +10,15 @@ difference times gradient), and gradients at other gates are first-order margina
 
 Use inside ``audit.real_model(model)``: the replacement model's permanent hooks detach the MLP
 path and the norms, which would make the gradients those of the graph, not of the model.
+
+What keeps it cheap, with the same numbers: only the candidates are encoded, not the whole
+dictionary; each position's writes are one small matmul; and ``values`` runs the layers its rows
+have in common once, in a batch of one.
 """
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Sequence
 
 import torch
@@ -25,26 +30,56 @@ class Gates:
     def __init__(self, model, prompt, feats: Sequence[Feature], base: torch.Tensor | None = None):
         self.model = model
         self.tokens = model.ensure_tokenized(prompt).reshape(1, -1)
-        self.n_pos = self.tokens.shape[1]
         self.n = len(feats)
         self.n_layers = model.cfg.n_layers
         self.hook_in = model.feature_input_hook
         self.hook_out = model.feature_output_hook.removesuffix(".hook_out_grad")
-        base = torch.zeros(self.n) if base is None else base.detach().float()
+        self.base = torch.zeros(self.n) if base is None else base.detach().float()
+        self.layer_of = torch.tensor([f[0] for f in feats])
         self.layers = {}
+        parts: dict[int, list] = {}  # output layer -> (source layer, positions, decoder rows)
         for layer in sorted({f[0] for f in feats}):
             idx = [i for i, f in enumerate(feats) if f[0] == layer]
-            ids = torch.tensor([feats[i][2] for i in idx])
-            dec = model.transcoders._get_decoder_vectors(layer, ids).detach().float()
             pos = torch.tensor([feats[i][1] for i in idx])
+            ids = torch.tensor([feats[i][2] for i in idx])
+            at = [(int(q), (pos == q).nonzero()[:, 0]) for q in pos.unique()]
+            enc = _encoder(model.transcoders, layer, ids)
             self.layers[layer] = {
                 "idx": torch.tensor(idx),
                 "pos": pos,
                 "feat": ids,
-                "base": base[torch.tensor(idx)],
-                "dec": dec if dec.ndim == 3 else dec[:, None, :],  # [n, n_out_layers, d]
-                "onehot": torch.nn.functional.one_hot(pos, self.n_pos).float(),
+                "enc": enc and [(q, k, *(t[k] for t in enc)) for q, k in at],
+                "order": torch.cat([k for _, k in at]).argsort(),
             }
+            dec = model.transcoders._get_decoder_vectors(layer, ids).detach().float()
+            dec = dec if dec.ndim == 3 else dec[:, None, :]  # [n, n_out_layers, d]
+            for j in range(dec.shape[1]):
+                parts.setdefault(layer + j, []).append((layer, pos, dec[:, j]))
+        # per output layer: its source layers, the positions written to, and for each position
+        # which of the concatenated sources sit there and their decoder rows
+        self.writes = {}
+        for out in sorted(parts):
+            src, pos, dec = zip(*parts.pop(out), strict=True)
+            pos, dec = torch.cat(pos), torch.cat(dec)
+            at = [(pos == q).nonzero()[:, 0] for q in pos.unique()]
+            self.writes[out] = src, pos.unique(), [(k, dec[k]) for k in at]
+
+    def with_base(self, base: torch.Tensor) -> Gates:
+        """The same candidates with another baseline; shares the weights."""
+        g = copy.copy(self)
+        g.base = base.detach().float()
+        return g
+
+    def _live(self, x: torch.Tensor, layer: int) -> torch.Tensor:
+        """Activation of the layer's candidates at MLP input ``x``, [B, n_layer]."""
+        g = self.layers[layer]
+        if g["enc"] is None:  # not a per-feature function (e.g. TopK): encode them all
+            return self.model.transcoders.encode_layer(x.float(), layer)[:, g["pos"], g["feat"]]
+        out = []
+        for q, _, w, b, threshold in g["enc"]:
+            pre = x[:, q].float() @ w.T + b
+            out.append(pre * (pre > threshold))
+        return torch.cat(out, 1)[:, g["order"]]
 
     def _forward(
         self,
@@ -52,30 +87,30 @@ class Gates:
         add: torch.Tensor | None = None,
         embed: torch.Tensor | None = None,
         drop: torch.Tensor | None = None,
-    ) -> torch.Tensor:
+        start: int = 0,
+        stop: int | None = None,
+        prefix: tuple | None = None,
+    ):
         """Last-position logits [B, vocab]. ``gates`` or ``add`` ([B, n]): scale the features
         towards base, or add that much activation to each. ``embed`` [B, pos, d] replaces the
         token embeddings. ``drop`` [B]: the layer whose own attention and MLP outputs pass no
-        gradient in that row (AtP* GradDrop); values are unchanged."""
+        gradient in that row (AtP* GradDrop); values are unchanged. ``stop`` returns the state
+        before that layer instead; given back as ``prefix``, the run resumes at ``start``."""
         m = self.model
         B = (gates if gates is not None else add).shape[0]
-        pending: dict[int, list[torch.Tensor]] = {}
+        resid, change = prefix or (self.tokens, {})
+        change = dict(change)  # source layer -> activation change [B, n_layer] or None
 
         def at_input(x, hook, layer):
-            g = self.layers[layer]
+            idx = self.layers[layer]["idx"]
             if add is not None:
-                d = add[:, g["idx"]]
+                change[layer] = add[:, idx]
+                return x
+            gate = gates[:, idx]
+            if gate.requires_grad or bool((gate != 1).any()):
+                change[layer] = (1 - gate) * (self.base[idx] - self._live(x, layer))
             else:
-                gate = gates[:, g["idx"]]
-                if not gate.requires_grad and bool((gate == 1).all()):
-                    return x
-                acts = m.transcoders.encode_layer(x.float(), layer)
-                d = (1 - gate) * (g["base"] - acts[:, g["pos"], g["feat"]])
-            w = (d[:, :, None] * g["onehot"][None]).transpose(1, 2)  # [B, pos, n]
-            n, n_out, dm = g["dec"].shape
-            write = (w @ g["dec"].reshape(n, n_out * dm)).reshape(B, self.n_pos, n_out, dm)
-            for j in range(n_out):
-                pending.setdefault(layer + j, []).append(write[:, :, j])
+                change[layer] = None
             return x
 
         def cut(x, hook, layer):
@@ -84,9 +119,16 @@ class Gates:
         def at_output(x, hook, layer):
             if drop is not None:  # before the feature writes, which keep their own gradient
                 x = cut(x, hook, layer)
-            for write in pending.get(layer, ()):
-                x = x + write.to(x.dtype)
-            return x
+            src, pos, at = self.writes.get(layer, ((), None, None))
+            if all(change[l] is None for l in src):
+                return x
+            d = [
+                torch.zeros(B, len(self.layers[l]["idx"])) if c is None else c.expand(B, -1)
+                for l, c in ((l, change[l]) for l in src)
+            ]
+            d = torch.cat(d, 1)
+            write = torch.stack([d[:, k] @ dec for k, dec in at], 1)
+            return x.index_add(1, pos, write.to(x.dtype))
 
         hooks = [(f"blocks.{l}.{self.hook_in}", _bind(at_input, l)) for l in self.layers]
         hooks += [
@@ -96,24 +138,51 @@ class Gates:
             hooks += [(f"blocks.{l}.hook_attn_out", _bind(cut, l)) for l in range(self.n_layers)]
         if embed is not None:
             hooks.append(("hook_embed", lambda x, hook: embed.to(x.dtype)))
+        x = resid.expand(B, *resid.shape[1:])
         with m.hooks(fwd_hooks=hooks):
-            resid = m(self.tokens.expand(B, -1), stop_at_layer=self.n_layers)
+            resid = m(
+                x,
+                start_at_layer=start if prefix else None,
+                stop_at_layer=self.n_layers if stop is None else stop,
+            )
+        if stop is not None:
+            return resid, change
         logits = m.unembed(m.ln_final(resid[:, -1:]))[:, -1]
         cap = getattr(m.cfg, "output_logits_soft_cap", 0.0) or 0.0
         return (cap * torch.tanh(logits / cap) if cap > 0 else logits).float()
 
     @torch.no_grad()
-    def values(self, gates: torch.Tensor, metric: Callable, chunk: int = 16) -> torch.Tensor:
-        """``metric`` maps logits [b, vocab] to [b, ...]; returned for every row of ``gates``."""
-        return torch.cat([metric(self._forward(g)) for g in gates.float().split(chunk)])
+    def _prefix(self, row: torch.Tensor, start: int) -> tuple | None:
+        """State before layer ``start`` under one gate row; None when there is nothing to share."""
+        return self._forward(row[None], stop=start) if start else None
 
-    def gradient(self, gate: torch.Tensor, metric: Callable, chunk: int = 4) -> torch.Tensor:
-        """d metric / d gate at one gate vector [n] or at each row of [B, n]; same shape."""
+    @torch.no_grad()
+    def values(self, gates: torch.Tensor, metric: Callable, chunk: int = 16) -> torch.Tensor:
+        """``metric`` maps logits [b, vocab] to [b, ...]; returned for every row of ``gates``.
+        Equal rows run once, and rows that leave the typical row late run together."""
+        rows, back = torch.unique(gates.float(), dim=0, return_inverse=True)
+        typical = rows.median(0).values
+        first = torch.where(rows != typical, self.layer_of, self.n_layers - 1).amin(1)
+        order = first.argsort(descending=True, stable=True)
         out = []
-        for rows in gate.detach().float().reshape(-1, self.n).split(chunk):
+        for ix in order.split(chunk):
+            start = int(first[ix].min())
+            pre = self._prefix(typical, start)
+            out.append(metric(self._forward(rows[ix], start=start, prefix=pre)))
+        return torch.cat(out)[order.argsort()][back]
+
+    def gradient(
+        self, gate: torch.Tensor, metric: Callable, chunk: int = 4, start: int = 0
+    ) -> torch.Tensor:
+        """d metric / d gate at one gate vector [n] or at each row of [B, n]; same shape. With
+        ``start``, the rows must agree on the layers before it, whose gradient is left at 0."""
+        out, all_rows = [], gate.detach().float().reshape(-1, self.n)
+        pre = self._prefix(all_rows[0], start)
+        for rows in all_rows.split(chunk):
             with torch.enable_grad():
                 g = rows.clone().requires_grad_(True)
-                out += torch.autograd.grad(metric(self._forward(g)).sum(), g)
+                logits = self._forward(g, start=start, prefix=pre)
+                out += torch.autograd.grad(metric(logits).sum(), g)
         return torch.cat(out).reshape(gate.shape)
 
     def unit_gradient(
@@ -148,10 +217,10 @@ def layer_path_gradient(gates: Gates, metric: Callable, steps: int) -> torch.Ten
     clean together while every other layer stays clean; [n]."""
     ts = (torch.arange(steps) + 0.5) / steps
     out = torch.zeros(gates.n)
-    for g in gates.layers.values():
+    for layer, g in gates.layers.items():
         rows = torch.ones(steps, gates.n)
         rows[:, g["idx"]] = ts[:, None]
-        out[g["idx"]] = gates.gradient(rows, metric).mean(0)[g["idx"]]
+        out[g["idx"]] = gates.gradient(rows, metric, start=layer).mean(0)[g["idx"]]
     return out
 
 
@@ -175,6 +244,27 @@ def activations_at(
         idx = [i for i, f in enumerate(feats) if f[0] == layer]
         out[idx] = acts[[feats[i][1] for i in idx], [feats[i][2] for i in idx]].float()
     return out, cache["hook_embed"][0].float()
+
+
+def _encoder(transcoders, layer: int, ids: torch.Tensor) -> tuple | None:
+    """(weights, bias, threshold) of these features, activation = pre * (pre > threshold); None
+    when the activation function is not of that form."""
+    one = getattr(transcoders, "transcoders", None)
+    if one is None:  # cross-layer: one tensor for all layers
+        w, b = transcoders._get_encoder_weights(layer), transcoders.b_enc[layer]
+        act = transcoders.activation_function
+        threshold = act.threshold[layer] if hasattr(act, "threshold") else None
+    else:
+        w, b, act = one[layer].W_enc, one[layer].b_enc, one[layer].activation_function
+        threshold = getattr(act, "threshold", None)
+    if threshold is not None:
+        threshold = threshold.detach().float().reshape(-1)
+        threshold = threshold.expand(len(b))[ids]
+    elif act is torch.nn.functional.relu:
+        threshold = torch.zeros(len(ids))
+    else:
+        return None
+    return w[ids].detach().float(), b[ids].detach().float(), threshold
 
 
 def _bind(fn, layer):

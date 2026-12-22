@@ -309,7 +309,7 @@ def run_prompt(model, p: dict, args) -> dict[str, pd.DataFrame]:
         drops = free.unit_gradient(metric, drop=torch.arange(model.cfg.n_layers))
         t["graddrop"] = time.time() - t0
         for name in args.baselines:
-            shared = graph, unit, drops, refs.get(name)
+            shared = free.with_base(bases[name]), graph, unit, drops, refs.get(name)
             info = {"pid": p["pid"], "family": p["family"], "baseline": name}
             info |= {"n_active": n_active, "n_pos": n_pos, "donor_n_pos": donor.numel()}
             info["donor"] = json.dumps(donor.tolist())
@@ -321,9 +321,8 @@ def run_prompt(model, p: dict, args) -> dict[str, pd.DataFrame]:
 
 
 def run_baseline(model, p, args, feats, acts, base, shared, metric, info):
-    graph, unit, drops, reference = shared
+    gates, graph, unit, drops, reference = shared
     n, a, c = len(feats), p["answer_id"], p["contrast_id"]
-    gates = Gates(model, p["prompt"], feats, base)
     one, zero = torch.ones(n), torch.zeros(n)
     t0 = time.time()
     if args.check:

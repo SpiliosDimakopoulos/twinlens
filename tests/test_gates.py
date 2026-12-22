@@ -1,14 +1,18 @@
 """Gates against independent references: circuit-tracer's own ablation, finite differences, AtP."""
 
+import random
+
 import pytest
 import torch
 
 pytest.importorskip("circuit_tracer")
 
+from circuit_tracer.transcoder.activation_functions import JumpReLU  # noqa: E402
 from test_ct import PROMPT, TARGET, special_ids, tiny_clt, tiny_llama  # noqa: E402
 
 from twinlens.ct import interventions as iv  # noqa: E402
 from twinlens.ct.audit import real_model  # noqa: E402
+from twinlens.ct.fast import Intervener  # noqa: E402
 from twinlens.ct.gates import Gates, path_gradient  # noqa: E402
 
 
@@ -64,3 +68,51 @@ def test_path_gradient_is_complete(setup):
         ends = gates.values(torch.stack([torch.ones(len(last)), torch.zeros(len(last))]), metric)
         total = path_gradient(gates, metric, 64).sum()
     assert abs(float(total - (ends[0] - ends[1]))) < 0.02 * abs(float(ends[0] - ends[1])) + 1e-3
+
+
+@pytest.fixture(scope="module", params=["relu", "jump_relu"])
+def clt(request):
+    model = tiny_clt()
+    if request.param == "jump_relu":
+        tc = model.transcoders
+        tc.activation_function = JumpReLU(torch.rand(tc.n_layers, 1, tc.d_transcoder))
+    with special_ids(model, [0]):
+        _, acts = model.get_activations(PROMPT)
+        feats = [tuple(f) for f in acts.nonzero().tolist() if f[1] > 0]
+        random.Random(0).shuffle(feats)  # nothing may depend on the order of the candidates
+        yield model, feats
+
+
+def test_candidates_are_encoded_as_the_dictionary_does(clt):
+    model, feats = clt
+    gates = Gates(model, PROMPT, feats)
+    x = 3 * torch.randn(4, len(PROMPT), model.cfg.d_model)
+    for layer, g in gates.layers.items():
+        assert g["enc"] is not None
+        want = model.transcoders.encode_layer(x, layer)[:, g["pos"], g["feat"]]
+        torch.testing.assert_close(gates._live(x, layer), want)
+        assert (want == 0).any() and (want != 0).any()
+
+
+def test_sharing_layers_changes_nothing(clt):
+    model, feats = clt
+    n = len(feats)
+    base = torch.rand(n)
+    rows = (torch.rand(1, n) > 0.5).float().repeat(n + 2, 1)
+    rows[torch.arange(n), torch.arange(n)] = 1 - rows[0]  # one toggle per row, two equal rows
+    sets = [[feats[i] for i in (row == 0).nonzero()[:, 0]] for row in rows]
+    values = torch.where(rows == 0, base.expand_as(rows), torch.nan)
+    want = metric(Intervener(model, PROMPT, feats).run(values))
+    assert len({len(s) for s in sets}) > 1 and want.std() > 1e-2
+    with real_model(model):
+        gates = Gates(model, PROMPT, feats).with_base(base)
+        for chunk in (1, 4, 100):
+            torch.testing.assert_close(
+                gates.values(rows, metric, chunk), want, atol=1e-4, rtol=1e-4
+            )
+        g = torch.ones(3, n)
+        late = gates.layer_of == 2
+        g[:, late] = torch.tensor([0.1, 0.5, 0.9])[:, None]
+        full, shared = gates.gradient(g, metric), gates.gradient(g, metric, start=2)
+        torch.testing.assert_close(shared[:, late], full[:, late])
+        assert (shared[:, ~late] == 0).all() and shared[:, late].abs().max() > 1e-4
