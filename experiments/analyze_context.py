@@ -234,9 +234,9 @@ def manifest(folder: Path) -> tuple[dict, pd.Series]:
     from context_sweep import SETTINGS, prompts
 
     runs = [json.loads(f.read_text("utf-8")) for f in sorted(folder.glob("run_*.json"))]
-    same = ("dict", "split", "per_family", *SETTINGS)
-    if len({json.dumps([r[k] for k in same]) for r in runs}) != 1:
-        raise SystemExit(f"{folder}: its run_*.json files are not of one run")
+    same = ("dict", "split", "per_family", *SETTINGS, "revisions", "libs")
+    if len({json.dumps([r[k] for k in same], sort_keys=True) for r in runs}) != 1:
+        raise SystemExit(f"{folder}: its run_*.json files are not of one run and environment")
     ps = prompts(runs[0]["split"], runs[0]["per_family"])
     return runs[0], pd.Series({p["pid"]: p["family"] for p in ps})
 
@@ -249,6 +249,9 @@ def approved(run: dict) -> dict:
     check_frozen()
     config = d11_config(d11_section((ROOT / "DECISIONS.md").read_text("utf-8")))
     check_config(argparse.Namespace(**run), config)
+    for what, want in (("revisions", config["revisions"][run["dict"]]), ("libs", config["libs"])):
+        if run[what] != want:
+            raise SystemExit(f"{what} {run[what]} are not the ones D11 names: {want}")
     return config["analysis"]
 
 

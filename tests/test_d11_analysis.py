@@ -333,9 +333,8 @@ def test_constant_draws_lower_the_ceiling():
 def settings(**new):
     import context_sweep as cs
 
-    return (
-        dict.fromkeys(cs.SETTINGS) | {"dict": "gemma2_clt", "split": "dev", "per_family": 2} | new
-    )
+    run = {"dict": "gemma2_clt", "split": "dev", "per_family": 2, "revisions": {}, "libs": {}}
+    return dict.fromkeys(cs.SETTINGS) | run | new
 
 
 def test_manifest_comes_from_the_settings(tmp_path):
@@ -343,9 +342,10 @@ def test_manifest_comes_from_the_settings(tmp_path):
     (tmp_path / "run_1of2.json").write_text(json.dumps(settings(chunk=4)))
     run, wanted = ac.manifest(tmp_path)
     assert run["split"] == "dev" and wanted["sva-01"] == "sva" and len(wanted) == 6
-    (tmp_path / "run_1of2.json").write_text(json.dumps(settings(draws=3)))
-    with pytest.raises(SystemExit, match="one run"):
-        ac.manifest(tmp_path)
+    for other in ({"draws": 3}, {"revisions": {"gpt2": "a"}}, {"libs": {"torch": "2.8"}}):
+        (tmp_path / "run_1of2.json").write_text(json.dumps(settings(**other)))
+        with pytest.raises(SystemExit, match="one run"):
+            ac.manifest(tmp_path)
 
 
 def test_test_split_analysis_is_gated_by_the_split_not_the_name(monkeypatch, tmp_path):
@@ -367,11 +367,17 @@ def test_test_split_analysis_is_gated_by_the_split_not_the_name(monkeypatch, tmp
     assert main() == "no stamp"
     monkeypatch.setattr(cs, "check_frozen", dict)  # frozen, but not the 93 prompts D11 approves
     ok = dict.fromkeys(cs.SETTINGS) | {"per_family": 100}
-    block = {"settings": ok, "revisions": {"gemma2_clt": {}}, "analysis": {"primary": "zero"}}
+    revs, libs = {"m": "abc"}, {"torch": "2.9"}
+    block = {"settings": ok, "revisions": {"gemma2_clt": revs}, "libs": libs}
+    block["analysis"] = {"primary": "zero"}
     monkeypatch.setattr(cs, "d11_config", lambda text: block)
     monkeypatch.setattr(cs, "d11_section", lambda text: text)
     assert "not the run D11 approves" in main()
-    assert ac.approved(settings(split="test", per_family=100)) == {"primary": "zero"}
+    run = settings(split="test", per_family=100, revisions=revs, libs=libs)
+    assert ac.approved(run) == {"primary": "zero"}
+    for bad in ({"revisions": {"m": "other"}}, {"libs": {"torch": "2.8"}}):
+        with pytest.raises(SystemExit, match="not the ones D11 names"):
+            ac.approved(run | bad)
 
 
 def test_whole_analysis_on_a_dev_folder(monkeypatch, tmp_path, capsys):

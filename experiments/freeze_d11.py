@@ -25,7 +25,7 @@ def main() -> None:
         raise SystemExit(f"not frozen, uncommitted changes:\n{dirty}")
     if (section := d11_section(git("show", "HEAD:DECISIONS.md"))) is None:
         raise SystemExit("not frozen: no '## D11.' section at HEAD")
-    if missing := {"settings", "revisions", "analysis"} - set(d11_config(section)):
+    if missing := {"settings", "revisions", "libs", "analysis"} - set(d11_config(section)):
         raise SystemExit(f"not frozen: D11's json block lacks {sorted(missing)}")
     git("fetch", "-q", "--prune", "origin")
     head = git("rev-parse", "HEAD")
