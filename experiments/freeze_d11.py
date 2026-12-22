@@ -2,7 +2,7 @@
 
     python experiments/freeze_d11.py
 
-Refuses unless the D11 section and the sweep code are committed, unmodified and on origin.
+Refuses unless D11 (with its approved run) and the sweep code are committed, unmodified and pushed.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from context_sweep import FROZEN, ROOT, d11_section, frozen_hashes
+from context_sweep import FROZEN, ROOT, d11_config, d11_section, frozen_hashes
 
 
 def git(*args: str) -> str:
@@ -23,11 +23,13 @@ def main() -> None:
     files = ("DECISIONS.md", *FROZEN)
     if dirty := git("status", "--porcelain", "--", *files):
         raise SystemExit(f"not frozen, uncommitted changes:\n{dirty}")
-    if d11_section(git("show", "HEAD:DECISIONS.md")) is None:
+    if (section := d11_section(git("show", "HEAD:DECISIONS.md"))) is None:
         raise SystemExit("not frozen: no '## D11.' section at HEAD")
-    git("fetch", "-q", "origin")
+    if missing := {"settings", "revisions"} - set(d11_config(section)):
+        raise SystemExit(f"not frozen: D11's json block lacks {sorted(missing)}")
+    git("fetch", "-q", "--prune", "origin")
     head = git("rev-parse", "HEAD")
-    if not git("branch", "-r", "--contains", head):
+    if git("rev-list", f"origin/{git('branch', '--show-current')}..HEAD"):
         raise SystemExit("not frozen: HEAD is not on origin yet (push first)")
     stamp = {"commit": head, "date": git("show", "-s", "--format=%cI", head)}
     path = ROOT / "experiments" / "d11_stamp.json"

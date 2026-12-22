@@ -24,7 +24,6 @@ ARGS = {
     "batch_size": 64,
     "nominate": 3,
     "contexts": 2,
-    "dense": 2,
     "sample": 5,
     "chunk": 16,
 }
@@ -61,11 +60,82 @@ def test_run_prompt(model):
     np.testing.assert_allclose(s.exact_ctx, s[["ctx0", "ctx1"]].mean(axis=1), rtol=1e-5)
     assert {"greedy", "exact_ctx", "exact_dense", "layer_ig5", "eapig_inputs"} <= set(c.score)
     assert (c.donor_n_pos == len(PROMPT)).all()  # the equal-length donor wins
+    assert not s.nominated_by.str.contains("random|exact").any()
+
+
+def test_run_prompt_with_a_shorter_donor(model):
+    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
+    res = cs.run_prompt(model, p | {"donors": DONORS[1:]}, SimpleNamespace(**ARGS))
+    s = res["scores"].query("baseline == 'resample'")
+    assert np.isfinite(s.select_dtypes("number").to_numpy()).all()
+    # positions with no donor counterpart, and nothing changed before them, keep their activation
+    gap = s[(s.pos > 0) & (s.pos <= len(PROMPT) - len(DONORS[1])) & (s.layer == 0)]
+    if DONORS[1][0] == PROMPT[0]:
+        np.testing.assert_allclose(gap.act, gap.base, rtol=1e-4, atol=1e-5)
+    assert (s.act != s.base).any()
+
+
+def test_contexts_are_paired_and_stable():
+    a = cs.draw_contexts(range(0, 400, 2), 400, 8, 1)
+    assert [len(x) for x in a] == [3, 10, 30, 100] * 2
+    assert a[:4] == cs.draw_contexts(range(0, 400, 2), 400, 4, 1)  # more draws move none
+    assert max(len(x) for x in cs.draw_contexts(range(20), 400, 4, 1)) == 10
+    small = cs.draw_contexts(range(0, 200, 2), 400, 1, 1)[0]
+    assert [i for i in a[0] if i < 200] == [i for i in small if i in a[0]]  # one order, two pools
+
+
+def test_marginals_match_brute_force(model):
+    feats = feats_of(model)
+    pool, T = list(range(6)), [1, 4]
+    with real_model(model):
+        gates = Gates(model, PROMPT, feats)
+
+        def v(on):
+            g = torch.zeros(1, len(feats))
+            g[0, list(on)] = 1
+            return float(gates.values(g, metric)[0])
+
+        sparse = cs.marginals(gates, pool, metric, [T], 16, dense=False)[0]
+        dense = cs.marginals(gates, pool, metric, [T], 16, dense=True)[0]
+        off = set(range(len(feats))) - set(T)
+        for i in pool:
+            rest = set(T) - {i}
+            assert sparse[i] == pytest.approx(v(rest | {i}) - v(rest), abs=1e-4)
+            assert dense[i] == pytest.approx(v(off | {i}) - v(off - {i}), abs=1e-4)
+
+
+def test_resume_refuses_another_environment(tmp_path):
+    run = {"revisions": {"a/b": "1"}, "libs": {"torch": "2"}}
+    cs.same_environment(tmp_path, run)
+    (tmp_path / "run_0of1.json").write_text(json.dumps(run))
+    cs.same_environment(tmp_path, run)
+    with pytest.raises(SystemExit, match="other checkpoints"):
+        cs.same_environment(tmp_path, run | {"libs": {"torch": "3"}})
+
+
+def test_fingerprint_and_approved_run():
+    args = {k: ARGS.get(k) for k in cs.SETTINGS} | {"per_family": 100, "dict": "a", "chunk": 16}
+    a = SimpleNamespace(**args)
+    same, other = (
+        SimpleNamespace(**args | {"chunk": 4, "per_family": 2}),
+        SimpleNamespace(**args | {"nominate": 99}),
+    )
+    assert cs.fingerprint(a) == cs.fingerprint(same) != cs.fingerprint(other)
+    doc = json.dumps(
+        {"settings": {k: args[k] for k in (*cs.SETTINGS, "per_family")}, "revisions": {"a": {}}}
+    )
+    config = cs.d11_config(f"## D11. x\n```json\n{doc}\n```\n")
+    cs.check_config(a, config)
+    for bad in (same, other):
+        with pytest.raises(SystemExit, match="not the run"):
+            cs.check_config(bad, config)
 
 
 def test_resample_gate_sets_the_donor_value(model):
     feats = feats_of(model)
-    base, _ = activations_at(model, DONORS[0], feats)
+    _, emb = activations_at(model, DONORS[0], feats[:0])
+    base, _ = activations_at(model, PROMPT, feats, embed=emb)
+    torch.testing.assert_close(base, activations_at(model, DONORS[0], feats)[0])  # same endpoint
     assert (base != 0).any()
     ref = cs.engine_reference(model, base, feats, PROMPT, 0)
     with real_model(model):

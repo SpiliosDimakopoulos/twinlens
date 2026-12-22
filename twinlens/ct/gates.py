@@ -156,19 +156,23 @@ def layer_path_gradient(gates: Gates, metric: Callable, steps: int) -> torch.Ten
 
 
 @torch.no_grad()
-def activations_at(model, prompt, feats: Sequence[Feature]) -> tuple[torch.Tensor, torch.Tensor]:
-    """Clean activation of each (layer, pos, feature), 0 where pos is negative, and the token
-    embeddings [pos, d]. Special positions count as 0, as in circuit-tracer."""
+def activations_at(
+    model, prompt, feats: Sequence[Feature], embed: torch.Tensor | None = None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Activation of each (layer, pos, feature) and the token embeddings [pos, d], clean or with
+    ``embed`` [pos, d] in their place. Special positions count as 0, as in circuit-tracer."""
     tokens = model.ensure_tokenized(prompt).reshape(1, -1)
     names = {f"blocks.{l}.{model.feature_input_hook}" for l in {f[0] for f in feats}}
     names.add("hook_embed")
-    _, cache = model.run_with_cache(tokens, names_filter=lambda n: n in names)
+    swap = [] if embed is None else [("hook_embed", lambda x, hook: embed[None].to(x.dtype))]
+    with model.hooks(fwd_hooks=swap):
+        _, cache = model.run_with_cache(tokens, names_filter=lambda n: n in names)
     out = torch.zeros(len(feats))
     for layer in {f[0] for f in feats}:
         x = cache[f"blocks.{layer}.{model.feature_input_hook}"].float()
         acts = model.transcoders.encode_layer(x, layer)[0]
         acts[model.zero_positions] = 0
-        idx = [i for i, f in enumerate(feats) if f[0] == layer and f[1] >= 0]
+        idx = [i for i, f in enumerate(feats) if f[0] == layer]
         out[idx] = acts[[feats[i][1] for i in idx], [feats[i][2] for i in idx]].float()
     return out, cache["hook_embed"][0].float()
 

@@ -5,10 +5,12 @@
 v(S) = metric with every candidate feature outside S zeroed on the real model. Each score below
 ranks the same pool of features; circuits are the top K. Only the measurement context differs
 between `exact_clean` (one feature off, the rest on), `exact_ctx` (marginal averaged over random
-sparse subsets), `exact_dense` (over random near-complete ones) and `exact_restore` (alone).
+sparse subsets), `exact_dense` (the same subsets off, the rest on) and `exact_restore` (alone).
 "Off" means zero, or the activation in a donor prompt (`--baselines`). Splits: `dev` = the
 prompts D10 used, `test` = those it did not (refused until D11 is frozen).
-Output: results/context/<dict>_<split>/{pid}_{scores,circuits,sample}.parquet, resumable.
+The pool is the union of what the cheap scores nominate, so every result is conditional on that.
+Output: results/context/<dict>_<split>_<fingerprint>/{pid}_{scores,circuits,sample}.parquet,
+resumable; the fingerprint covers the settings and the code, so runs never mix.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import json
 import random
 import re
 import time
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +42,17 @@ KS = (3, 5, 10, 20, 30, 50, 100)
 CONTEXT_SIZES = (3, 10, 30, 100)
 DEV = 20  # D10 used the first 20 prompts of each family
 UNSIGNED = ("graph_influence", "graddrop", "activation", "random")  # no sign to use
-FROZEN = ("experiments/context_sweep.py", "twinlens/ct/gates.py")  # hashed with D11
+FROZEN = (  # everything that decides a number; hashed with D11 and in the output fingerprint
+    "experiments/context_sweep.py",
+    "experiments/common.py",
+    "experiments/prompts_external_gemma2.json",
+    "experiments/server/context.sh",
+    "twinlens/ct/audit.py",
+    "twinlens/ct/fast.py",
+    "twinlens/ct/gates.py",
+    "twinlens/ct/graph_math.py",
+)
+SETTINGS = ("nominate", "contexts", "greedy", "baselines", "sample", "max_nodes")
 
 
 def prompts(split: str, per_family: int) -> list[dict]:
@@ -62,6 +75,51 @@ def d11_section(text: str) -> str | None:
     return m.group(0).strip() if m else None
 
 
+def d11_config(section: str) -> dict:
+    """The approved run in D11's json block: ``settings`` (SETTINGS and per_family) and
+    ``revisions`` (dictionary -> Hugging Face repo -> commit)."""
+    m = re.search(r"^```json\n(.*?)^```", section, re.S | re.M)
+    if m is None:
+        raise SystemExit("test split refused: D11 has no json block with the approved run")
+    return json.loads(m.group(1))
+
+
+def check_config(args, config: dict) -> None:
+    run = {k: getattr(args, k) for k in (*SETTINGS, "per_family")}
+    if run != config["settings"] or args.dict not in config["revisions"]:
+        raise SystemExit(f"test split refused: {args.dict} {run} is not the run D11 approves")
+
+
+def revisions() -> dict[str, str]:
+    """Commit of every model repo in the Hugging Face cache."""
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    refs = Path(HF_HUB_CACHE).glob("models--*/refs/main")
+    return {
+        r.parents[1].name.removeprefix("models--").replace("--", "/"): r.read_text().strip()
+        for r in sorted(refs)
+    }
+
+
+def fingerprint(args, root: Path = ROOT) -> str:
+    """Settings and code of a run. Not in it: which prompts, the shard, the batch sizes, D11."""
+    code = {f: _sha(root / f) for f in FROZEN}
+    run = {k: getattr(args, k) for k in SETTINGS}
+    return hashlib.sha256(json.dumps([run, code], sort_keys=True).encode()).hexdigest()[:8]
+
+
+def same_environment(out: Path, run: dict) -> None:
+    """Refuse to add prompts to a folder that other checkpoints or libraries wrote."""
+    for f in sorted(out.glob("run_*.json")):
+        old = json.loads(f.read_text("utf-8"))
+        if any(old[k] != run[k] for k in ("revisions", "libs")):
+            raise SystemExit(f"{f} has other checkpoints or library versions; use a new folder")
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_text("utf-8").encode()).hexdigest()  # text: CRLF == LF
+
+
 def check_frozen(root: Path = ROOT) -> dict:
     """Refuse the test split unless D11 was committed and pushed. burst copies no .git, so
     ``freeze_d11.py`` checks git here and leaves a stamp; the hashes tie it to these files."""
@@ -78,17 +136,21 @@ def frozen_hashes(root: Path = ROOT) -> dict[str, str]:
     d11 = d11_section((root / "DECISIONS.md").read_text("utf-8"))
     if d11 is None:
         raise SystemExit("test split refused: DECISIONS.md has no '## D11.' section")
-    texts = {"D11": d11}
-    texts |= {f: (root / f).read_text("utf-8") for f in FROZEN}  # text mode: CRLF == LF
-    return {k: hashlib.sha256(t.encode()).hexdigest() for k, t in texts.items()}
+    return {"D11": hashlib.sha256(d11.encode()).hexdigest()} | {f: _sha(root / f) for f in FROZEN}
 
 
-def pick_donor(model, p: dict, seed: int):
+def stream(pid: str, name: str) -> int:
+    """Seed of one named random choice for one prompt, so changing one never moves another."""
+    return int.from_bytes(hashlib.sha256(f"{pid}/{name}".encode()).digest()[:4], "little")
+
+
+def pick_donor(model, p: dict):
     """Donor tokens: the closest length wins, ties drawn at random."""
     n = model.ensure_tokenized(p["prompt"]).numel()
     toks = [model.ensure_tokenized(d).reshape(-1) for d in p["donors"]]
     gap = [abs(t.numel() - n) for t in toks]
-    return toks[random.Random(seed).choice([i for i, x in enumerate(gap) if x == min(gap)])]
+    rng = random.Random(stream(p["pid"], "donor"))
+    return toks[rng.choice([i for i, x in enumerate(gap) if x == min(gap)])]
 
 
 def align(pos: int, n: int, n_donor: int) -> int:
@@ -148,18 +210,26 @@ def check_d10(gates: Gates, feats, pid: str, metric, chunk: int, path: Path) -> 
     return {"n": len(hit), "of": len(d), "max_gap": gap}
 
 
-def marginals(gates, pool, metric, args, rng, dense: bool) -> np.ndarray:
-    """[contexts, pool] marginal of each pool feature given a random set of the others: a few
-    pool features on and everything else off, or (``dense``) a few off and the rest on."""
-    n, np_ = gates.n, len(pool)
-    out = np.zeros((args.dense if dense else args.contexts, np_))
-    for r in range(len(out)):
-        size = min(CONTEXT_SIZES[r % len(CONTEXT_SIZES)], np_)
-        S = torch.full((n,), float(dense))
-        S[torch.tensor(rng.choice(pool, size, replace=False))] = 1 - float(dense)
-        rows = S.repeat(np_ + 1, 1)
-        rows[torch.arange(np_), pool] = 1 - S[pool]  # toggle one feature per row
-        v = gates.values(rows, metric, args.chunk).numpy()
+def draw_contexts(pool, n: int, contexts: int, seed: int) -> list[list[int]]:
+    """Random pool subsets, sizes cycling through CONTEXT_SIZES but at most half the pool. Each
+    draw orders all ``n`` candidates, so two pools of one prompt get the same order."""
+    rng, pool, out = np.random.default_rng(seed), np.asarray(pool), []
+    for r in range(contexts):
+        size = min(CONTEXT_SIZES[r % len(CONTEXT_SIZES)], len(pool) // 2)
+        out.append(pool[np.argsort(rng.random(n)[pool])[:size]].tolist())
+    return out
+
+
+def marginals(gates, pool, metric, contexts, chunk: int, dense: bool) -> np.ndarray:
+    """[contexts, pool] marginal of each pool feature given the others in each context T: only T
+    on, or (``dense``) only T off. A feature that is itself in T is toggled against T minus it."""
+    out = np.zeros((len(contexts), len(pool)))
+    for r, T in enumerate(contexts):
+        S = torch.full((gates.n,), float(dense))
+        S[T] = 1 - float(dense)
+        rows = S.repeat(len(pool) + 1, 1)
+        rows[torch.arange(len(pool)), pool] = 1 - S[pool]  # toggle one feature per row
+        v = gates.values(rows, metric, chunk).numpy()
         out[r] = (v[:-1] - v[-1]) * np.where(S[pool].numpy() > 0, -1, 1)
     return out
 
@@ -199,24 +269,27 @@ def run_prompt(model, p: dict, args) -> dict[str, pd.DataFrame]:
     n_active = len(g.active_features)
     del g
     t["graph"] = time.time() - t0
-    seed = int.from_bytes(hashlib.sha256(p["pid"].encode()).digest()[:4], "little")
     a, _c = p["answer_id"], p["contrast_id"]
 
     def metric(lg):
         return lg[:, a] - lg.mean(-1)
 
     out = {"scores": [], "sample": [], "circuits": []}
-    donor = pick_donor(model, p, seed)
+    donor = pick_donor(model, p)
     n_pos = model.ensure_tokenized(p["prompt"]).numel()
     src = [align(i, n_pos, donor.numel()) for i in range(n_pos)]
-    donor_acts, donor_emb = activations_at(model, donor, [(l, src[q], f) for l, q, f in feats])
-    _, emb = activations_at(model, p["prompt"], feats[:1])
+    _, donor_emb = activations_at(model, donor, feats[:0])
+    _, emb = activations_at(model, p["prompt"], feats[:0])
+    # One corrupted endpoint for the EAP-IG path and the resample baseline: the donor's
+    # embeddings on this prompt's positions (the donor run itself when the lengths match).
     start = torch.stack([donor_emb[s] if s >= 0 else emb[i] for i, s in enumerate(src)])
+    donor_acts, _ = activations_at(model, p["prompt"], feats, embed=start)
     bases = {"zero": torch.zeros(len(feats)), "resample": donor_acts}
     refs = {}
     if args.check:
         refs = {
-            k: engine_reference(model, bases[k], feats, p["prompt"], seed) for k in args.baselines
+            k: engine_reference(model, bases[k], feats, p["prompt"], stream(p["pid"], "engine"))
+            for k in args.baselines
         }
 
     with real_model(model):
@@ -226,6 +299,7 @@ def run_prompt(model, p: dict, args) -> dict[str, pd.DataFrame]:
         ts = ((torch.arange(5) + 0.5) / 5)[:, None, None]
         unit = {
             "atp_clean": free.unit_gradient(metric)[0],
+            # with baseline zero: donor-path gradient times the change from zero, not EAP-IG proper
             "eapig_inputs": free.unit_gradient(metric, embed=start + ts * (emb - start)).mean(0),
         }
         t["unit"] = time.time() - t0
@@ -238,17 +312,17 @@ def run_prompt(model, p: dict, args) -> dict[str, pd.DataFrame]:
             shared = graph, unit, drops, refs.get(name)
             info = {"pid": p["pid"], "family": p["family"], "baseline": name}
             info |= {"n_active": n_active, "n_pos": n_pos, "donor_n_pos": donor.numel()}
+            info["donor"] = json.dumps(donor.tolist())
             info |= {f"t_{k}": v for k, v in t.items()}
-            res = run_baseline(model, p, args, feats, acts, bases[name], shared, metric, seed, info)
+            res = run_baseline(model, p, args, feats, acts, bases[name], shared, metric, info)
             for k, df in res.items():
                 out[k].append(df)
     return {k: pd.concat(v, ignore_index=True) for k, v in out.items()}
 
 
-def run_baseline(model, p, args, feats, acts, base, shared, metric, seed, info):
+def run_baseline(model, p, args, feats, acts, base, shared, metric, info):
     graph, unit, drops, reference = shared
     n, a, c = len(feats), p["answer_id"], p["contrast_id"]
-    rng = np.random.default_rng(seed)  # same draws for every baseline
     gates = Gates(model, p["prompt"], feats, base)
     one, zero = torch.ones(n), torch.zeros(n)
     t0 = time.time()
@@ -283,16 +357,20 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, seed, info):
         scores[f"path{steps}"] = path_gradient(gates, metric, steps)
     scores["layer_ig5"] = layer_path_gradient(gates, metric, 5)
     scores["activation"] = da.abs()
-    scores = {k: s.numpy() for k, s in scores.items()} | {"random": rng.standard_normal(n)}
+    scores = {k: s.numpy() for k, s in scores.items()}
     t["grad"] = time.time() - t0
 
-    # every score nominates its top features, so the pool favours none of them
-    pool: set[int] = set()
-    for s in scores.values():
-        pool |= set(np.argsort(-np.abs(s))[: args.nominate].tolist())
-        pool |= set(np.argsort(-s)[: args.nominate].tolist())
-    pool = sorted(pool)
+    # Every cheap score nominates its top features; the exact ones and greedy only rank the pool,
+    # and `random` is drawn after it. `nominated_by` lets the analysis restrict the pool.
+    by: dict[int, list[str]] = {}
+    for k, s in scores.items():
+        top = {*np.argsort(-np.abs(s))[: args.nominate], *np.argsort(-s)[: args.nominate]}
+        for i in top:
+            by.setdefault(int(i), []).append(k)
+    pool = sorted(by)
     np_ = len(pool)
+    rng = np.random.default_rng(stream(p["pid"], "random"))
+    scores["random"] = rng.standard_normal(n)
     ends = gates.values(torch.stack([one, zero]), full, args.chunk).numpy()
 
     t0 = time.time()
@@ -304,8 +382,9 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, seed, info):
     rows = zero.repeat(np_, 1)
     rows[torch.arange(np_), pool] = 1
     ex["exact_restore"] = gates.values(rows, metric, args.chunk).numpy() - ends[1, 0]
-    sparse = marginals(gates, pool, metric, args, rng, dense=False)
-    dense = marginals(gates, pool, metric, args, rng, dense=True)
+    contexts = draw_contexts(pool, n, args.contexts, stream(p["pid"], "contexts"))
+    sparse = marginals(gates, pool, metric, contexts, args.chunk, dense=False)
+    dense = marginals(gates, pool, metric, contexts, args.chunk, dense=True)
     ex["exact_ctx"], ex["exact_dense"] = sparse.mean(0), dense.mean(0)
     t["ctx"] = time.time() - t0
 
@@ -313,7 +392,7 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, seed, info):
     circuits, sets = [], []
 
     def add(name, sign, order, ks):
-        for k in ks:
+        for k in (k for k in ks if k <= len(order)):
             keep, remove = zero.clone(), one.clone()
             keep[order[:k]], remove[order[:k]] = 1, 0
             for kind, row in (("keep", keep), ("remove", remove)):
@@ -335,7 +414,7 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, seed, info):
     t["circuits"] = time.time() - t0
 
     # unselected sample: is the gradient wrong where effects are large, and is it saturation?
-    smp = sorted(random.Random(seed).sample(range(n), min(args.sample, n)))
+    smp = sorted(random.Random(stream(p["pid"], "sample")).sample(range(n), min(args.sample, n)))
     off, half = one.repeat(len(smp), 1), one.repeat(len(smp), 1)
     off[torch.arange(len(smp)), smp], half[torch.arange(len(smp)), smp] = 0, 0.5
     v_off = gates.values(off, metric, args.chunk).numpy()
@@ -362,7 +441,9 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, seed, info):
         **{k: s[smp] for k, s in scores.items()},
     )
     return {
-        "scores": describe(pool).assign(**table, **ctx),
+        "scores": describe(pool).assign(
+            nominated_by=[",".join(by[i]) for i in pool], **table, **ctx
+        ),
         "sample": smp_df,
         "circuits": cdf.assign(**info),
     }
@@ -374,8 +455,7 @@ def main() -> None:
     ap.add_argument("--split", choices=["dev", "test"], required=True)
     ap.add_argument("--per-family", type=int, default=100)
     ap.add_argument("--nominate", type=int, default=30)
-    ap.add_argument("--contexts", type=int, default=8)
-    ap.add_argument("--dense", type=int, default=4)
+    ap.add_argument("--contexts", type=int, default=8, help="multiple of 4: one per size")
     ap.add_argument("--greedy", type=int, default=10, help="K of the greedy reference, 0 = off")
     ap.add_argument("--baselines", nargs="+", default=["zero", "resample"])
     ap.add_argument("--shard", type=int, nargs=2, default=(0, 1), metavar=("I", "N"))
@@ -384,17 +464,29 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--chunk", type=int, default=16)
     args = ap.parse_args()
-    stamp = check_frozen() if args.split == "test" else None
+    if args.contexts <= 0 or args.contexts % len(CONTEXT_SIZES):
+        ap.error("--contexts must cover every context size equally often")
+    stamp = config = None
+    if args.split == "test":
+        stamp = check_frozen()
+        config = d11_config(d11_section((ROOT / "DECISIONS.md").read_text("utf-8")))
+        check_config(args, config)
     args.check = True  # first prompt of the run only
     args.d10 = {"gemma2_clt": "raw_d10_clt", "gemma2_plt": "raw_d10_plt"}[args.dict]
     if stamp:
         args.d10 = None  # D10 has no test prompts
-    out = RESULTS / "context" / f"{args.dict}_{args.split}"
+    out = RESULTS / "context" / f"{args.dict}_{args.split}_{fingerprint(args)}"
     out.mkdir(parents=True, exist_ok=True)
     shard, of = args.shard
-    (out / f"run_{shard}of{of}.json").write_text(json.dumps(vars(args) | {"d11": stamp}, indent=1))
     name, tc, hf = DICTS[args.dict]
     model = load(name, tc, hf_model=hf)
+    revs = revisions()
+    if config and revs != config["revisions"][args.dict]:
+        raise SystemExit(f"test split refused: D11 names other checkpoints than {revs}")
+    libs = ("torch", "circuit-tracer", "transformer-lens", "transformers", "numpy")
+    run = vars(args) | {"d11": stamp, "revisions": revs, "libs": {k: version(k) for k in libs}}
+    same_environment(out, run)
+    (out / f"run_{shard}of{of}.json").write_text(json.dumps(run, indent=1))
     for p in model.parameters():
         p.requires_grad_(False)
     for p in prompts(args.split, args.per_family)[shard::of]:
