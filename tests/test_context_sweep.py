@@ -31,6 +31,7 @@ ARGS = {
     "sample": 5,
     "chunk": 16,
 }
+ARGS |= {"more_draws": 4, "more_at": "on90"}
 ARGS |= {"greedy": 5, "baselines": ["zero", "resample"], "check": True, "d10": None}
 
 
@@ -55,7 +56,7 @@ def test_run_prompt(model):
     res = cs.run_prompt(model, p | {"donors": DONORS}, SimpleNamespace(**ARGS))
     s, c = res["scores"], res["circuits"]
     assert set(s.baseline) == set(c.baseline) == {"zero", "resample"}
-    num = s.select_dtypes("number")
+    num = s[[k for k in s if "x4" not in k]].select_dtypes("number")  # x4: donor baseline only
     assert np.isfinite(num.to_numpy()).all()
     assert np.isfinite(c[["m", "dld", "kl"]].to_numpy()).all()
     assert (s[s.baseline == "zero"].base == 0).all() and (
@@ -215,6 +216,45 @@ def test_contexts_are_paired_and_stable():
     assert all(0 < int(x.sum()) < 8 for x in tiny.values())
 
 
+@pytest.mark.parametrize("at", ["on50", "on90"])
+def test_more_draws_add_one_score_and_move_nothing(model, at, monkeypatch):
+    """The larger score is the mean over the first ``more_draws`` contexts of the same stream, on
+    the donor baseline only; every older score, draw and circuit stays as it was."""
+    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
+    p |= {"donors": DONORS}
+    seen, real = [], cs.marginals
+
+    def spy(gates, pool, metric, contexts, chunk):
+        x = real(gates, pool, metric, contexts, chunk)
+        seen.append((gates.n, contexts.clone(), x))
+        return x
+
+    old = cs.run_prompt(model, p, SimpleNamespace(**ARGS | {"more_draws": 0}))
+    monkeypatch.setattr(cs, "marginals", spy)
+    new = cs.run_prompt(model, p, SimpleNamespace(**ARGS | {"more_draws": 4, "more_at": at}))
+    s, c = new["scores"], new["circuits"]
+    extra = [f"exact_{at}x4", f"{at}x4_2", f"{at}x4_3"]
+    assert set(s) - set(old["scores"]) == set(extra)
+    zero = s.baseline == "zero"
+    assert s.loc[zero, extra].isna().all(axis=None) and s.loc[~zero, extra].notna().all(axis=None)
+    pd.testing.assert_frame_equal(s[list(old["scores"])], old["scores"], check_exact=True)
+    pd.testing.assert_frame_equal(new["sample"], old["sample"], check_exact=True)
+    mine = c.score == f"exact_{at}x4"
+    assert set(c[mine].baseline) == {"resample"} and set(c[mine].sign) == {"signed", "abs"}
+    keep = [k for k in old["circuits"] if not k.startswith("t_")]
+    pd.testing.assert_frame_equal(
+        c.loc[~mine, keep].reset_index(drop=True), old["circuits"][keep], check_exact=True
+    )
+    # the contexts that were really measured are the first four orders of the stream
+    n, S, x = seen[-1]
+    want = cs.draw_contexts(n, ARGS["densities"], 4, cs.stream("x-00", "contexts"))[at]
+    assert torch.equal(S, want[2:]) and len(seen) == 2 * 3 + 1
+    d = s[~zero]
+    np.testing.assert_allclose(d[[f"{at}x4_2", f"{at}x4_3"]].to_numpy().T, x)
+    cols = [f"{at}_0", f"{at}_1", f"{at}x4_2", f"{at}x4_3"]
+    np.testing.assert_allclose(d[f"exact_{at}x4"], d[cols].mean(axis=1), atol=1e-6)
+
+
 def test_marginals_match_brute_force(model):
     feats = feats_of(model)
     pool, T = list(range(6)), [1, 4]
@@ -254,7 +294,7 @@ def test_fingerprint_and_approved_run():
     )
     assert cs.fingerprint(a) == cs.fingerprint(same)
     knobs = {"nominate": 99, "densities": [0.1], "draws": 3, "greedy": 1, "baselines": ["zero"]}
-    knobs |= {"sample": 6, "max_nodes": 7}
+    knobs |= {"sample": 6, "max_nodes": 7, "more_draws": 9, "more_at": "on10"}
     assert set(knobs) == set(cs.SETTINGS)
     for k, v in knobs.items():
         assert cs.fingerprint(SimpleNamespace(**args | {k: v})) != cs.fingerprint(a), k

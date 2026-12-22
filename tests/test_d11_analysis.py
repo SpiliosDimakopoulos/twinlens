@@ -514,7 +514,7 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     run = settings(split="test", per_family=100, dict="gemma2_plt", more_draws=8, more_at="on50")
     (tmp_path / "run_0of12.json").write_text(json.dumps(run))
     block = env | {"revisions": {"gemma2_plt": {}}, "shards": {"gemma2_plt": 1}}
-    block["settings"] = dict.fromkeys(cs.SETTINGS) | {"per_family": 100}
+    block["settings"] = {k: run[k] for k in (*cs.SETTINGS, "per_family")}
     block["analysis"] = {"primary": "resample", "where": "on50", "boot": 200}
     monkeypatch.setattr(cs, "check_frozen", dict)
     monkeypatch.setattr(cs, "d11_config", lambda text: block)
@@ -547,7 +547,7 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     out = capsys.readouterr().out
     assert "Holm over 6" in out  # and a test run without the eight draws never gets five
     (tmp_path / "run_0of12.json").write_text(json.dumps(run | {"more_draws": None}))
-    with pytest.raises(SystemExit, match="not 8 at on50"):
+    with pytest.raises(SystemExit, match="not the run D11 approves"):
         ac.main()
     (tmp_path / "run_0of12.json").write_text(json.dumps(run))
     assert "8 of 93 prompts" in out and "included: 8" in out and "missing output" not in out

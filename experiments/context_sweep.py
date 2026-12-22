@@ -6,7 +6,8 @@ v(S) = metric with every candidate feature outside S zeroed on the real model. E
 ranks the same pool of features; circuits are the top K. Only the measurement context differs
 between `exact_clean` (one feature off, the rest on), `exact_on<P>` (marginal averaged over random
 contexts with P% of ALL candidates on) and `exact_restore` (one feature on, the rest off).
-`exact_ends` is the mean of `exact_clean` and `exact_restore`.
+`exact_ends` is the mean of `exact_clean` and `exact_restore`. `exact_<more_at>x<more_draws>` is
+the interior score at one density with more draws, for the donor baseline only.
 "Off" means zero, or the activation in a donor prompt (`--baselines`). Splits: `dev` = the
 prompts D10 used, `test` = those it did not (refused until D11 is frozen).
 The pool is the union of what the cheap scores nominate, so every result is conditional on that.
@@ -54,6 +55,7 @@ FROZEN = (  # everything that decides a number; hashed with D11 and in the outpu
 )
 ANALYSIS = ("experiments/analyze_context.py",)  # hashed with D11 only: it changes no result file
 SETTINGS = ("nominate", "densities", "draws", "greedy", "baselines", "sample", "max_nodes")
+SETTINGS += ("more_draws", "more_at")
 
 
 def prompts(split: str, per_family: int) -> list[dict]:
@@ -431,6 +433,18 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, info):
         ex[f"exact_{where}"] = x.mean(0)
         by_draw |= {f"{where}_{r}": row for r, row in enumerate(x)}
     t["ctx"] = time.time() - t0
+    t0, more = time.time(), {}
+    if args.more_draws and info["baseline"] == "resample":
+        # The same stream drawn further: the first ``draws`` orders are the ones above, so only the
+        # others are measured. Their names keep them out of the two-draw score and its agreement.
+        seed, at = stream(p["pid"], "contexts"), args.more_at
+        S = draw_contexts(gates.n, args.densities, args.more_draws, seed)[at][args.draws :]
+        x = marginals(gates, pool, metric, S, args.chunk)
+        name = f"{at}x{args.more_draws}"
+        first = [by_draw[f"{at}_{r}"] for r in range(args.draws)]
+        more[f"exact_{name}"] = np.mean([*first, *x], axis=0)
+        by_draw |= {f"{name}_{r}": row for r, row in enumerate(x, args.draws)}
+    t["more"] = time.time() - t0
     # Half-way gate of the pool, to see saturation where effects are large. The pool is selected
     # for large effects; it is not a ranked score, so it stays out of ``table``.
     t0 = time.time()
@@ -450,18 +464,26 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, info):
                 circuits.append({"score": name, "sign": sign, "k": k, "kind": kind})
                 sets.append(row)
 
+    def add_all(scores):
+        for name, s in scores.items():
+            for sign, key in (("signed", s), ("abs", np.abs(s))):
+                if name in UNSIGNED and sign == "signed":
+                    continue
+                add(name, sign, [pool[i] for i in np.argsort(-key, kind="stable")], KS)
+
     t0 = time.time()
-    for name, s in table.items():
-        for sign, key in (("signed", s), ("abs", np.abs(s))):
-            if name in UNSIGNED and sign == "signed":
-                continue
-            add(name, sign, [pool[i] for i in np.argsort(-key, kind="stable")], KS)
+    add_all(table)
     if args.greedy:
         order = greedy(gates, pool, metric, float(ends[0, 0]), args.greedy, args.chunk)
         add("greedy", "signed", order, [k for k in KS if k <= args.greedy])
     t["greedy"] = time.time() - t0
     t0 = time.time()
     res = gates.values(torch.stack(sets), full, args.chunk).numpy()
+    if more:  # after the others and in batches of their own: no older number moves by rounding
+        done = len(sets)
+        add_all(more)
+        late = gates.values(torch.stack(sets[done:]), full, args.chunk).numpy()
+        res = np.concatenate([res, late])
     t["circuits"] = time.time() - t0
 
     # unselected sample: is the gradient wrong where effects are large, and is it saturation?
@@ -496,7 +518,7 @@ def run_baseline(model, p, args, feats, acts, base, shared, metric, info):
     )
     return {
         "scores": describe(pool).assign(
-            nominated_by=[",".join(by[i]) for i in pool], half=pool_half, **table, **by_draw
+            nominated_by=[",".join(by[i]) for i in pool], half=pool_half, **table, **more, **by_draw
         ),
         "sample": smp_df,
         "circuits": cdf.assign(**info),
@@ -517,6 +539,8 @@ def main() -> None:
         help="shares of the candidates that are on, up to 0.5; each adds 1 - share",
     )
     ap.add_argument("--draws", type=int, default=2, help="contexts per density")
+    ap.add_argument("--more-draws", type=int, default=8, help="draws at --more-at, 0 = none")
+    ap.add_argument("--more-at", default="on50", help="density of the larger interior score")
     ap.add_argument("--greedy", type=int, default=0, help="K of the greedy reference, 0 = off")
     ap.add_argument("--baselines", nargs="+", default=["zero", "resample"])
     ap.add_argument("--shard", type=int, nargs=2, default=(0, 1), metavar=("I", "N"))
@@ -527,6 +551,11 @@ def main() -> None:
     args = ap.parse_args()
     if args.draws < 2 or not all(0 < f <= 0.5 for f in args.densities):
         ap.error("--draws must be at least 2 and --densities in (0, 0.5]")
+    if args.more_draws and (
+        args.more_draws <= args.draws
+        or args.more_at not in draw_contexts(1000, args.densities, 1, 0)
+    ):
+        ap.error("--more-draws must be above --draws and --more-at a density of the run")
     stamp = config = None
     if args.split == "test":
         stamp = check_frozen()
