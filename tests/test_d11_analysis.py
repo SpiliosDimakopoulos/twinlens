@@ -54,8 +54,8 @@ def circuits(arms, level, n=30, **ends):
     return pd.DataFrame(rows)
 
 
-def arms_of(where="on50"):
-    return list(dict.fromkeys(x for p in ac.contrasts(where).values() for x in p))
+def arms_of(where="on50", more=False):
+    return list(dict.fromkeys(x for p in ac.contrasts(where, more).values() for x in p))
 
 
 ARMS = arms_of()
@@ -66,8 +66,8 @@ def run_of(raw, *more):
     return pd.Series({pid: pid.split("-")[0] for pid in [*sorted(set(raw.pid)), *more]})
 
 
-def report(raw, capsys, where="on50", final=False, run=None):
-    ac.report_d11(raw, run_of(raw) if run is None else run, "resample", where, 300, final)
+def report(raw, capsys, where="on50", final=False, run=None, more=False):
+    ac.report_d11(raw, run_of(raw) if run is None else run, "resample", where, 300, final, more)
     return capsys.readouterr().out
 
 
@@ -233,11 +233,35 @@ def test_holm_also_corrects_equivalence():
     assert r.verdict["a"] == "no difference worth having" and r.verdict["b"] != r.verdict["a"]
 
 
-def density_scores(**cols):
-    x = np.arange(12.0)
+def density_scores(n=12, **cols):
+    x = np.arange(float(n))
     d = {f"{w}_{r}": x for w in ("on1", "on10", "on50", "on90", "on99") for r in (0, 1)}
     d |= {f"exact_{w}": x for w in ("on1", "on10", "on50", "on90", "on99")}
     return pd.DataFrame(d | cols | {"pid": "a", "baseline": "resample"})
+
+
+def pool_scores(**cols):
+    """A pool of 40, all scores alike, and a sample: 10 pool features and 20 others, too weak."""
+    x = np.arange(40.0)
+    same = ("clean", "restore", "ends")
+    d = {f"exact_{k}": x for k in same} | dict.fromkeys(("path20", "atp_base", "half"), x)
+    d |= {"atp_clean": x, "graph_total": x, "layer": 0, "pos": 1, "feature": np.arange(40)}
+    s = density_scores(40, **d | cols)
+    far = s[:20].assign(feature=np.arange(100, 120), exact_clean=-1.0)
+    return s, pd.concat([s[:10], far]).rename(columns={"exact_clean": "exact"})
+
+
+def land_scores(folder, pid, **cols):
+    for kind, d in zip(("scores", "sample"), pool_scores(**cols), strict=True):
+        d.assign(pid=pid).to_parquet(folder / f"{pid}_{kind}.parquet")
+
+
+def with_more(at="on50", **cols):
+    """Eight draws at ``at``: the two of C and six named apart, and their mean."""
+    x = np.arange(40.0)
+    d = {f"{at}_0": x, f"{at}_1": x[::-1]} | {f"{at}x8_{r}": x * r for r in range(2, 8)}
+    d |= {f"exact_{at}": (x + x[::-1]) / 2, f"exact_{at}x8": np.mean(list(d.values()), 0)}
+    return d | cols
 
 
 def test_density_rule():
@@ -268,6 +292,91 @@ def test_report_reads_the_planted_effects(capsys):
     assert "no difference worth having" in line(out, "context, one end")
     src = ac.sources()
     assert src["ioi-20"] == "ioi-20" and "blimp" in src["sva-20"] and len(src) == 153
+
+
+def test_graph_and_more_draws_are_secondary_contrasts(capsys):
+    arms = arms_of(more=True)
+    level = FLAT | {("graph_total", "signed"): 0.1, ("exact_on50x8", "signed"): 0.3}
+    out = report(circuits(arms, level), capsys, more=True)
+    assert "Holm over 6 secondary" in out
+    assert line(out, "graph").split()[-2:-1] == ["matters"]  # above 0: the graph is better
+    assert float(line(out, "graph").split()[1]) == pytest.approx(0.1)
+    assert line(out, "more draws").split()[-2] == "opposite"  # 8 draws lose more than the ends
+    short = report(circuits(arms, level), capsys)  # the zero baseline and the first pilot
+    assert "Holm over 5 secondary" in short and "more draws" not in short
+    assert "more draws" not in ac.contrasts(None, True) and len(ac.contrasts(None, True)) == 6
+    gone = circuits(ARMS, FLAT)
+    with pytest.raises(SystemExit, match="no prompt left"):  # promised and not there
+        report(gone, capsys, more=True)
+    half = pd.concat([gone[gone.pid != "ioi-20"], circuits(arms, level).query("pid == 'ioi-20'")])
+    assert "missing circuit: 29" in report(half, capsys, more=True)
+
+
+def test_unsigned_graph_is_beside_the_contrasts_and_not_in_holm(capsys):
+    arms = [*ARMS, ("graph_influence", "abs")]
+    raw = circuits(arms, FLAT | {("graph_influence", "abs"): 0.05})
+    raw = raw[~((raw.pid == "ioi-20") & (raw.score == "graph_influence"))]
+    out = report(raw, capsys)
+    assert "included: 30" in out and "Holm over 5" in out
+    row = out.split("not tested")[1].splitlines()[2].split()
+    assert [float(v) for v in row[-4:]] == pytest.approx([29, 0.15, 0.15, 0.15])
+
+
+def test_a_sixth_contrast_can_change_a_verdict():
+    """The Holm family has the size it is said to have: one more null weakens the first p."""
+    rng = np.random.default_rng(1)
+    z = rng.normal(size=60)
+    d = {"a": 0.06 + 0.17 * (z - z.mean()) / z.std()}
+    d |= {f"n{i}": rng.normal(0, 0.5, 60) for i in range(5)}
+    five, six = (frame(dict(list(d.items())[:n])) for n in (5, 6))
+    p = [ac.decide(x, own(x), 2000).p_zero["a"] for x in (five, six)]
+    assert p[1] == pytest.approx(p[0] * 6 / 5)
+
+
+def test_more_draws_are_checked_and_stay_out_of_the_density_rule():
+    s = pool_scores(**with_more())[0]
+    ac.check_more(s, "on50")
+    assert ac.draws(s, "on50") == ["on50_0", "on50_1"] and "on50x8" not in ac.densities(s)
+    old = s[[k for k in s if "x8" not in k]]
+    assert ac.reliability(s, "on50").equals(ac.reliability(old, "on50"))
+    assert ac.ceiling(ac.ends(s)).equals(ac.ceiling(ac.ends(old)))
+    assert ac.pick_density(s, "resample") == ac.pick_density(old, "resample") == "on10"
+    for bad in (
+        {"exact_on50x8": np.zeros(40)},
+        {"on50x8_7": np.ones(40)},
+        {"on50x8_7": np.nan},
+        {"on50_1": -s.on50_1},
+    ):
+        with pytest.raises(SystemExit, match="is not the mean"):
+            ac.check_more(s.assign(**bad), "on50")
+    with pytest.raises(SystemExit, match="on50x8_7"):
+        ac.check_more(s.drop(columns="on50x8_7"), "on50")
+
+
+def test_diagnostics_read_planted_sets():
+    x = np.arange(40.0)
+    ends = np.where(x < 10, x + 100, x)  # its top 10 is the other scores' last 10
+    s, sample = pool_scores(exact_ends=ends, graph_total=-x, on50_1=np.roll(x, 5))
+    s = s.assign(family="ioi")
+    o = ac.overlaps(s, "on50", False)["all"]
+    assert [o["ends, on50", k] for k in (10, 20, 30)] == pytest.approx([0, 0.5, 2 / 3])
+    assert [o["two single draws", k] for k in (10, 20)] == pytest.approx([0.5, 0.75])
+    assert o["chance", 10] == 0.25
+    more = pool_scores(**with_more())[0].assign(family="ioi")
+    assert ("ends, on50x8", 10) in ac.overlaps(more, "on50", True).index
+    g = ac.graph_agreement(s, sample)["ioi"]
+    assert g["atp_clean", "pool"] == pytest.approx(1) and g["graph_total", "pool"] == -1
+    # pool effects 0..39: the 10th is 30, the 20th 20, the 30th 10; the 10 pool rows never count
+    exact = np.r_[np.full(10, 99.0), 35, 30, 25, 15, np.zeros(16)]
+    sizes = pd.DataFrame({"n_cand": {"a": 300}})
+    v = ac.coverage(s, sample.assign(exact=exact), sizes).loc["ioi"]
+    assert v.above.tolist() == [1, 3, 4] and (v.outside == 20).all()
+    assert v["missed per prompt"].tolist() == [10, 30, 40]
+    assert v.share.tolist() == pytest.approx([0.05, 0.15, 0.2])
+    with pytest.raises(SystemExit, match="no finite"):
+        ac.graph_agreement(s.assign(graph_total=np.nan), sample)
+    with pytest.raises(SystemExit, match="no finite"):
+        ac.coverage(s, sample.assign(exact=np.nan), sizes)
 
 
 def test_unreadable_context_gets_no_verdict(capsys):
@@ -342,6 +451,10 @@ def test_manifest_comes_from_the_settings(tmp_path):
     (tmp_path / "run_1of2.json").write_text(json.dumps(settings(chunk=4)))
     run, wanted = ac.manifest(tmp_path)
     assert run["split"] == "dev" and wanted["sva-01"] == "sva" and len(wanted) == 6
+    old = {k: v for k, v in settings().items() if k != "greedy"}  # older than one of the settings
+    for i in (0, 1):
+        (tmp_path / f"run_{i}of2.json").write_text(json.dumps(old))
+    assert "greedy" not in ac.manifest(tmp_path)[0]
     for other in ({"draws": 3}, {"revisions": {"gpt2": "a"}}, {"libs": {"torch": "2.8"}}):
         (tmp_path / "run_1of2.json").write_text(json.dumps(settings(**other)))
         with pytest.raises(SystemExit, match="one run"):
@@ -398,7 +511,7 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     import context_sweep as cs
 
     env = {"revisions": {}, "libs": {}}
-    run = settings(split="test", per_family=100, dict="gemma2_plt")
+    run = settings(split="test", per_family=100, dict="gemma2_plt", more_draws=8, more_at="on50")
     (tmp_path / "run_0of12.json").write_text(json.dumps(run))
     block = env | {"revisions": {"gemma2_plt": {}}, "shards": {"gemma2_plt": 1}}
     block["settings"] = dict.fromkeys(cs.SETTINGS) | {"per_family": 100}
@@ -407,18 +520,15 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     monkeypatch.setattr(cs, "d11_config", lambda text: block)
     monkeypatch.setattr(cs, "d11_section", lambda text: text)
     monkeypatch.setattr(sys, "argv", ["x", str(tmp_path)])
-    x = np.arange(12.0)
     level = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
     level |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
-    one = circuits(list(level), level, 3).assign(n_cand=9, n_background=1, n_pool=12, t_x=0.0)
-    more = dict.fromkeys(("exact_clean", "exact_restore", "path20", "atp_base", "half"), x)
+    level["exact_on50x8", "signed"] = 0.2
+    one = circuits(list(level), level, 3).assign(n_cand=90, n_background=1, n_pool=40, t_x=0.0)
 
     def land(p):
         c = one[one.family == p["family"]].assign(pid=p["pid"])
         c.to_parquet(tmp_path / f"{p['pid']}_circuits.parquet")
-        density_scores(**more).assign(pid=p["pid"]).to_parquet(
-            tmp_path / f"{p['pid']}_scores.parquet"
-        )
+        land_scores(tmp_path, p["pid"], **with_more())
 
     ps = cs.prompts("test", 100)
     for p in ps[1::12] + ps[::12]:
@@ -435,6 +545,11 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     capsys.readouterr()
     ac.main()
     out = capsys.readouterr().out
+    assert "Holm over 6" in out  # and a test run without the eight draws never gets five
+    (tmp_path / "run_0of12.json").write_text(json.dumps(run | {"more_draws": None}))
+    with pytest.raises(SystemExit, match="not 8 at on50"):
+        ac.main()
+    (tmp_path / "run_0of12.json").write_text(json.dumps(run))
     assert "8 of 93 prompts" in out and "included: 8" in out and "missing output" not in out
     for f in tmp_path.glob(f"{ps[12]['pid']}_*"):
         f.unlink()
@@ -445,17 +560,14 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
 def test_whole_analysis_on_a_dev_folder(monkeypatch, tmp_path, capsys):
     """main() end to end: P by the rule on the finished pilot, refused on an unfinished one."""
     pids = ["ioi-00", "ioi-01", "sva-00", "sva-01", "factual-00", "factual-01"]
-    x = np.arange(12.0)
     level = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
     level |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
     c = circuits(list(level), level, 6)
     c["pid"] = c.pid.str.replace("-2", "-0")
-    c = c.assign(n_cand=9, n_background=1, n_pool=12, t_x=0.0)
-    more = dict.fromkeys(("exact_clean", "exact_restore", "path20", "atp_base", "half"), x)
+    c = c.assign(n_cand=90, n_background=1, n_pool=40, t_x=0.0)
     for pid in pids:
         c[c.pid == pid].to_parquet(tmp_path / f"{pid}_circuits.parquet")
-        s = density_scores(on50_1=-x, **more).assign(pid=pid)
-        s.to_parquet(tmp_path / f"{pid}_scores.parquet")
+        land_scores(tmp_path, pid, on50_1=-np.arange(40.0))
     (tmp_path / "run_0of1.json").write_text(json.dumps(settings()))
     monkeypatch.setattr(ac, "d10_gap", lambda s, d: None)
     monkeypatch.setattr(sys, "argv", ["x", str(tmp_path), "--boot", "200"])
@@ -476,3 +588,42 @@ def test_density_rule_refuses_a_missing_draw():
         ac.pick_density(density_scores().drop(columns="on90_1"), "resample")
     with pytest.raises(SystemExit, match="on10"):
         ac.pick_density(density_scores(on10_1=np.full(12, np.nan)), "resample")
+
+
+def test_whole_analysis_with_more_draws(monkeypatch, tmp_path, capsys):
+    """The settings promise the eight draws: read on the donor baseline, absent on zero, refused at
+    another density or when the scores do not have them."""
+    pids = ["ioi-00", "sva-00", "factual-00"]
+    level = FLAT | {("exact_on50x8", "signed"): 0.2, ("atp_base", "signed"): 0.3}
+    level |= {(f"exact_{w}", "signed"): 0.2 for w in ("restore", "on1", "on10", "on90", "on99")}
+    c = circuits(list(level), level, 3).assign(n_cand=90, n_background=1, n_pool=40, t_x=0.0)
+    c["pid"] = c.pid.str.replace("-2", "-0")
+    c = pd.concat([c, c[c.score != "exact_on50x8"].assign(baseline="zero")])
+    s, sample = pool_scores(**with_more())
+    blank = {k: np.nan for k in s if "x8" in k}
+    s = pd.concat([s, s.assign(baseline="zero", **blank)])
+    sample = pd.concat([sample, sample.assign(baseline="zero")])
+    for pid in pids:
+        for kind, d in (("scores", s), ("sample", sample), ("circuits", c[c.pid == pid])):
+            d.assign(pid=pid).to_parquet(tmp_path / f"{pid}_{kind}.parquet")
+    monkeypatch.setattr(ac, "d10_gap", lambda s, d: None)
+
+    def main(*args, **new):
+        run = settings(per_family=1, more_draws=8, more_at="on50") | new
+        (tmp_path / "run_0of1.json").write_text(json.dumps(run))
+        monkeypatch.setattr(sys, "argv", ["x", str(tmp_path), "--boot", "200", *args])
+        ac.main()
+        return capsys.readouterr().out
+
+    out = main("--where", "on50")
+    assert "Holm over 6" in out and "ends, on50x8" in out and "included: 3" in out
+    out = main("--where", "on50", "--baseline", "zero")
+    assert "Holm over 5" in out and "ends, on50x8" not in out and "included: 3" in out
+    for args, new in ((("--where", "on10"), {}), (("--where", "on50"), {"more_draws": 4})):
+        with pytest.raises(SystemExit, match="not 8 at"):
+            main(*args, **new)
+    s[s.baseline == "zero"].assign(pid="ioi-00").to_parquet(tmp_path / "ioi-00_scores.parquet")
+    assert "missing output: 1 ['ioi-00']" in main("--where", "on50")  # its donor scores are gone
+    s.drop(columns="on50x8_3").assign(pid="ioi-00").to_parquet(tmp_path / "ioi-00_scores.parquet")
+    with pytest.raises(SystemExit, match="is not the mean"):
+        main("--where", "on50")

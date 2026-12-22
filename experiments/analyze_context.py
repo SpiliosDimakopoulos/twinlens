@@ -32,6 +32,7 @@ MARGIN, ALPHA = 0.05, 0.05
 FAMILIES = ["ioi", "sva", "factual"]
 CONTROL = "random"  # D11's positive control
 SHARDS = 12  # D11: a full run is cut in 12; the json names how many of them a dictionary runs
+MORE = 8  # D11: draws of the larger interior score, the first two are those of ``exact_on<P>``
 WITHHELD = "no verdict: insensitive loss"
 Arm = tuple[str, str]  # (score, sign)
 
@@ -56,16 +57,20 @@ def paired(c: pd.DataFrame, a: str, b: str, sign: str = "signed") -> pd.DataFram
     return (t[a] - t[b]).rename("diff").dropna().reset_index()
 
 
-def contrasts(where: str | None) -> dict[str, tuple[Arm, Arm]]:
+def contrasts(where: str | None, more: bool = False) -> dict[str, tuple[Arm, Arm]]:
     """D11's differences L(first) - L(second): "context" is primary, absent when no density is
-    readable (``where`` None); the next four are one family; the last is the positive control."""
+    readable (``where`` None); the last is the positive control; the others are one family.
+    ``more``: the run has the score of ``MORE`` draws (donor baseline only)."""
     clean, both = ("exact_clean", "signed"), ("exact_ends", "signed")
     first = {"context": (both, (f"exact_{where}", "signed"))} if where else {}
+    last = {"more draws": (both, (f"exact_{where}x{MORE}", "signed"))} if where and more else {}
     return first | {
         "context, one end": (clean, both),
         "approximation": (("atp_clean", "signed"), clean),
         "sign": (("exact_clean", "abs"), clean),
         "cheap": (("path20", "signed"), both),
+        "graph": (("atp_clean", "signed"), ("graph_total", "signed")),
+        **last,
         CONTROL: (("random", "abs"), both),
     }
 
@@ -236,7 +241,8 @@ def manifest(folder: Path) -> tuple[dict, pd.Series]:
 
     runs = [json.loads(f.read_text("utf-8")) for f in sorted(folder.glob("run_*.json"))]
     same = ("dict", "split", "per_family", *SETTINGS, "revisions", "libs")
-    if len({json.dumps([r[k] for k in same], sort_keys=True) for r in runs}) != 1:
+    # .get: the pilot that chose P is older than the settings of the ``MORE`` draws
+    if len({json.dumps([r.get(k) for k in same], sort_keys=True) for r in runs}) != 1:
         raise SystemExit(f"{folder}: its run_*.json files are not of one run and environment")
     ps = prompts(runs[0]["split"], runs[0]["per_family"])
     return runs[0], pd.Series({p["pid"]: p["family"] for p in ps})
@@ -314,12 +320,19 @@ def own(d: pd.DataFrame) -> pd.Series:
 
 
 def report_d11(
-    raw: pd.DataFrame, run: pd.Series, baseline: str, where: str | None, boot: int, final: bool
-) -> None:
-    """D11's contrasts on one baseline. ``run``: every prompt it should have; ``final`` (the test
-    split) stops when one has no output."""
+    raw: pd.DataFrame,
+    run: pd.Series,
+    baseline: str,
+    where: str | None,
+    boot: int,
+    final: bool,
+    more: bool = False,
+) -> pd.DataFrame:
+    """D11's contrasts on one baseline; returns the circuits of the included prompts. ``run``: every
+    prompt it should have; ``final`` (the test split) stops when one has no output; ``more``: the
+    run promises the score of ``MORE`` draws, so a prompt without it lacks a circuit."""
     raw = raw[raw.baseline == baseline]
-    todo = contrasts(where)
+    todo = contrasts(where, more)
     arms = list(dict.fromkeys(x for pair in todo.values() for x in pair))
     why = status(raw, run, arms)
     print(f"\nD11, {baseline}, context {where or 'UNREADABLE: no primary verdict'}")
@@ -344,6 +357,7 @@ def report_d11(
     d = differences(level, todo)
     both = pd.Series({k: (lost[x] & lost[y]).to_numpy().mean() for k, (x, y) in todo.items()})
     alone = ("context", CONTROL)
+    print(f"\nHolm over {len(set(todo) - set(alone))} secondary contrasts")
     template = pd.Series(d.index.get_level_values("pid").map(sources()), d.index)
     ok = decide(d, own(d), boot, alone).verdict[CONTROL]  # sensitivity is judged on prompts
     for name, cluster in (("prompts", own(d)), ("templates (robustness)", template)):
@@ -359,6 +373,109 @@ def report_d11(
         print(
             f"\ncontext under other losses\n{sensitivity(c, pair, arms, boot).round(3).to_string()}"
         )
+    pair = {"graph, unsigned": (("atp_clean", "signed"), ("graph_influence", "abs"))}
+    two = [*pair["graph, unsigned"]]
+    t = c[c.score.isin([s for s, _ in two])]
+    left = status(t, run[run.index.isin(t.pid)], two)
+    t = t[t.pid.isin(left.index[left == "included"])]
+    if len(t):  # reported beside "graph", not tested
+        print(f"\nnot tested\n{sensitivity(t, pair, two, boot)[:1].round(3).to_string()}")
+    return c
+
+
+def check_more(s: pd.DataFrame, where: str) -> None:
+    """The larger score must be the mean of the two draws of C and its own six others (finite)."""
+    first, x = [f"{where}_0", f"{where}_1"], f"{where}x{MORE}"
+    cols = first + [f"{x}_{r}" for r in range(2, MORE)]
+    if missing := [k for k in (*cols, f"exact_{x}") if k not in s]:
+        raise SystemExit(f"the run promises {MORE} draws at {where} but has no {missing}")
+    d = s[s.baseline == "resample"]
+    for name, part in ((x, cols), (where, first)):
+        if not np.allclose(
+            d[f"exact_{name}"], d[part].mean(axis=1, skipna=False), rtol=0, atol=1e-6
+        ):
+            raise SystemExit(f"exact_{name} is not the mean of {part}")
+
+
+def by_group(rows: list[dict]) -> pd.DataFrame:
+    """Mean over prompts, all of them and by family."""
+    t = pd.DataFrame(rows).set_index("family")
+    return pd.DataFrame({"all": t.mean()} | {f: g.mean() for f, g in t.groupby(level=0)})
+
+
+def overlaps(s: pd.DataFrame, where: str, more: bool) -> pd.DataFrame:
+    """Share of features two scores' top K have in common, mean over prompts; ``chance`` = K / pool.
+    Single draws: every pair of the draws there are."""
+    single = draws(s, where) + (draws(s, f"{where}x{MORE}") if more else [])
+    pairs = {f"ends, {where}": [("exact_ends", f"exact_{where}")]}
+    if more:
+        pairs[f"ends, {where}x{MORE}"] = [("exact_ends", f"exact_{where}x{MORE}")]
+    pairs["two single draws"] = list(combinations(single, 2))
+    rows = []
+    for _, d in s.groupby("pid"):
+        row = {"family": d.family.iloc[0]}
+        for k in MAIN_KS:
+            tops = {x: top(d[x].to_numpy(), k) for p in pairs.values() for xy in p for x in xy}
+            for name, p in pairs.items():
+                row[name, k] = np.mean([len(tops[x] & tops[y]) / k for x, y in p])
+            row["chance", k] = k / len(d)
+        rows.append(row)
+    return by_group(rows)
+
+
+def finite(pid: str, x: pd.DataFrame) -> None:
+    if x.empty or not np.isfinite(x.to_numpy(float)).all():
+        raise SystemExit(f"{pid}: no finite {list(x)}")
+
+
+def graph_agreement(s: pd.DataFrame, sample: pd.DataFrame) -> pd.DataFrame:
+    """Spearman with the exact clean effect of the two scores of contrast "graph", in the pool
+    (selected) and in the random sample of candidates; a constant score agrees by 0."""
+    rows = []
+    for pid, d in s.groupby("pid"):
+        u, row = sample[sample.pid == pid], {"family": d.family.iloc[0]}
+        finite(pid, d[["atp_clean", "graph_total", "exact_clean"]])
+        finite(pid, u[["atp_clean", "graph_total", "exact"]])
+        for k in ("atp_clean", "graph_total"):
+            for name, x, y in (("pool", d[k], d.exact_clean), ("sample", u[k], u.exact)):
+                r = spearmanr(x, y).statistic
+                row[k, name] = r if np.isfinite(r) else 0.0
+        rows.append(row)
+    return by_group(rows)
+
+
+def coverage(s: pd.DataFrame, sample: pd.DataFrame, sizes: pd.DataFrame) -> pd.DataFrame:
+    """Sampled candidates outside the pool whose exact clean effect is above the pool's K-th: how
+    many, and the number per prompt that makes among all candidates. ``sizes``: pid -> n_cand."""
+    ix, rows = ["layer", "pos", "feature"], []
+    for pid, d in s.groupby("pid"):
+        u = sample[sample.pid == pid]
+        finite(pid, u[["exact"]]), finite(pid, d[["exact_clean"]])
+        far = u[~pd.MultiIndex.from_frame(u[ix]).isin(pd.MultiIndex.from_frame(d[ix]))]
+        best = np.sort(d.exact_clean.to_numpy())[::-1]
+        for k in MAIN_KS:
+            hit = int((far.exact > best[k - 1]).sum())
+            all_ = hit * sizes.n_cand[pid] / len(u)
+            row = {"family": d.family.iloc[0], "k": k, "outside": len(far), "above": hit}
+            rows.append(row | {"missed per prompt": all_})
+    t = pd.DataFrame(rows)
+    t = pd.concat([t.assign(family="all"), t])
+    how = {"outside": "sum", "above": "sum", "missed per prompt": "mean"}
+    t = t.groupby(["family", "k"], sort=False).agg(how)
+    return t.assign(share=t.above / t.outside.where(t.outside > 0))
+
+
+def report_choices(
+    c: pd.DataFrame, s: pd.DataFrame, sample: pd.DataFrame, where: str | None, more: bool
+) -> None:
+    """D11's diagnostics on the prompts of its contrasts (``c``, one baseline): never tested."""
+    one = c.drop_duplicates("pid").set_index("pid")
+    s, sample = (x[x.baseline.isin(one.baseline) & x.pid.isin(one.index)] for x in (s, sample))
+    s = s.assign(family=s.pid.map(one.family))
+    if where:
+        print(f"\noverlap of the top K\n{overlaps(s, where, more).round(2).to_string()}")
+    print(f"\nSpearman with exact_clean\n{graph_agreement(s, sample).round(2).to_string()}")
+    print(f"\nsampled features above the pool's K-th\n{coverage(s, sample, one).round(3)}")
 
 
 def densities(s: pd.DataFrame) -> list[str]:
@@ -461,7 +578,10 @@ def main() -> None:
     pd.set_option("display.width", 200, "display.max_columns", 40, "display.max_rows", 200)
     raw, s = read(a.folder, "circuits"), read(a.folder, "scores")
     # without its scores a prompt counts as missing output; one of another run stays, to be refused
-    raw = raw[raw.pid.isin(s.pid) | ~raw.pid.isin(wanted.index)]
+    scored = pd.MultiIndex.from_frame(raw[["pid", "baseline"]]).isin(
+        pd.MultiIndex.from_frame(s[["pid", "baseline"]])
+    )
+    raw = raw[scored | ~raw.pid.isin(wanted.index)]
     c = losses(raw)
     kept = s.merge(c[["pid", "baseline"]].drop_duplicates(), on=["pid", "baseline"])
     one = raw.drop_duplicates(KEY)
@@ -501,7 +621,15 @@ def main() -> None:
         if run["dict"] != "gemma2_clt" or len(wanted) != 6 or set(s.pid) != set(wanted.index):
             raise SystemExit("D11's rule is for its finished pilot (CLT, 6 prompts); give --where")
         fixed["where"] = pick_density(s, "resample")
-    report_d11(raw, wanted, baseline, fixed["where"], fixed["boot"], final)
+    where = fixed["where"]
+    more = bool(where and baseline == "resample" and (final or run.get("more_draws")))
+    if more:
+        if (run.get("more_draws"), run.get("more_at")) != (MORE, where):
+            got = f"{run.get('more_draws')} draws at {run.get('more_at')}"
+            raise SystemExit(f"{got}, not {MORE} at {where}")
+        check_more(kept, where)
+    included = report_d11(raw, wanted, baseline, where, fixed["boot"], final, more)
+    report_choices(included, s, read(a.folder, "sample"), where, more)
     if not final:
         d10 = RESULTS / ("raw_d10_clt" if "clt" in a.folder.name else "raw_d10_plt")
         print(f"\nexact_clean against D10\n{d10_gap(s, d10)}")
