@@ -25,8 +25,11 @@ def main() -> None:
         raise SystemExit(f"not frozen, uncommitted changes:\n{dirty}")
     if (section := d11_section(git("show", "HEAD:DECISIONS.md"))) is None:
         raise SystemExit("not frozen: no '## D11.' section at HEAD")
-    if missing := {"settings", "revisions", "libs", "analysis"} - set(d11_config(section)):
+    need = {"settings", "revisions", "libs", "analysis", "shards"}
+    if missing := need - set(d11_config(section)):
         raise SystemExit(f"not frozen: D11's json block lacks {sorted(missing)}")
+    if "[DEV" in section or "[PROBE" in section:
+        raise SystemExit("not frozen: D11 still has an unfilled [DEV] or [PROBE] slot")
     git("fetch", "-q", "--prune", "origin")
     head = git("rev-parse", "HEAD")
     if git("rev-list", f"origin/{git('branch', '--show-current')}..HEAD"):
