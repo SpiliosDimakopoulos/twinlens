@@ -31,6 +31,7 @@ MAIN_KS = (10, 20, 30)  # D11: up to ``nominate``
 MARGIN, ALPHA = 0.05, 0.05
 FAMILIES = ["ioi", "sva", "factual"]
 CONTROL = "random"  # D11's positive control
+SHARDS = 12  # D11: a full run is cut in 12; the json names how many of them a dictionary runs
 WITHHELD = "no verdict: insensitive loss"
 Arm = tuple[str, str]  # (score, sign)
 
@@ -241,9 +242,9 @@ def manifest(folder: Path) -> tuple[dict, pd.Series]:
     return runs[0], pd.Series({p["pid"]: p["family"] for p in ps})
 
 
-def approved(run: dict) -> dict:
-    """D11's ``analysis`` block; refuses unless D11 and the code are the frozen ones and ``run`` is
-    the run D11 approves."""
+def approved(run: dict, wanted: pd.Series) -> tuple[dict, pd.Series]:
+    """D11's ``analysis`` block and the prompts it approves: those of shards 0..m-1 of ``SHARDS``.
+    Refuses unless D11 and the code are the frozen ones and ``run`` is the run D11 approves."""
     from context_sweep import check_config, check_frozen, d11_config, d11_section
 
     check_frozen()
@@ -252,7 +253,12 @@ def approved(run: dict) -> dict:
     for what, want in (("revisions", config["revisions"][run["dict"]]), ("libs", config["libs"])):
         if run[what] != want:
             raise SystemExit(f"{what} {run[what]} are not the ones D11 names: {want}")
-    return config["analysis"]
+    m = config.get("shards", {}).get(run["dict"])
+    if type(m) is not int or not 1 <= m <= SHARDS:
+        raise SystemExit(f"D11 must name the shards of {run['dict']} as 1 to {SHARDS}, not {m}")
+    kept = wanted[np.arange(len(wanted)) % SHARDS < m]  # the union of prompts[i::SHARDS], i < m
+    print(f"D11: shards 0..{m - 1} of {SHARDS}, {len(kept)} of {len(wanted)} prompts")
+    return config["analysis"], kept
 
 
 def endpoints(c: pd.DataFrame) -> pd.DataFrame:
@@ -450,11 +456,12 @@ def main() -> None:
     if final := run["split"] == "test":
         if a.where or a.boot:
             ap.error("on the test split --where and --boot come from D11")
-        fixed = approved(run)
+        fixed, wanted = approved(run, wanted)
     baseline = a.baseline or fixed["primary"]
     pd.set_option("display.width", 200, "display.max_columns", 40, "display.max_rows", 200)
     raw, s = read(a.folder, "circuits"), read(a.folder, "scores")
-    raw = raw[raw.pid.isin(s.pid)]  # without its scores a prompt counts as missing output
+    # without its scores a prompt counts as missing output; one of another run stays, to be refused
+    raw = raw[raw.pid.isin(s.pid) | ~raw.pid.isin(wanted.index)]
     c = losses(raw)
     kept = s.merge(c[["pid", "baseline"]].drop_duplicates(), on=["pid", "baseline"])
     one = raw.drop_duplicates(KEY)

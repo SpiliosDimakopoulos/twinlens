@@ -374,10 +374,72 @@ def test_test_split_analysis_is_gated_by_the_split_not_the_name(monkeypatch, tmp
     monkeypatch.setattr(cs, "d11_section", lambda text: text)
     assert "not the run D11 approves" in main()
     run = settings(split="test", per_family=100, revisions=revs, libs=libs)
-    assert ac.approved(run) == {"primary": "zero"}
+    block["shards"] = {"gemma2_clt": 12}
+    ps = cs.prompts("test", 100)
+    every = pd.Series({p["pid"]: p["family"] for p in ps})
+    how, wanted = ac.approved(run, every)
+    assert how == {"primary": "zero"} and wanted.equals(every) and len(every) == 93
     for bad in ({"revisions": {"m": "other"}}, {"libs": {"torch": "2.8"}}):
         with pytest.raises(SystemExit, match="not the ones D11 names"):
-            ac.approved(run | bad)
+            ac.approved(run | bad, every)
+    block["shards"] = {"gemma2_clt": 5}  # exactly what context_sweep.py runs with --shard i 12
+    _, wanted = ac.approved(run, every)
+    assert set(wanted.index) == {p["pid"] for i in range(5) for p in ps[i::12]}
+    assert set(wanted) == {"ioi", "sva", "factual"} and len(wanted) == 40
+    for bad in ({}, {"gemma2_plt": 5}, *({"gemma2_clt": m} for m in (0, 13, 5.0, None, "5"))):
+        block["shards"] = bad
+        with pytest.raises(SystemExit, match="must name the shards"):
+            ac.approved(run, every)
+
+
+def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys):
+    """main() on a test folder with m = 1 of 12: complete without the other shards; a missing prompt
+    of shard 0 or one of another shard stops it."""
+    import context_sweep as cs
+
+    env = {"revisions": {}, "libs": {}}
+    run = settings(split="test", per_family=100, dict="gemma2_plt")
+    (tmp_path / "run_0of12.json").write_text(json.dumps(run))
+    block = env | {"revisions": {"gemma2_plt": {}}, "shards": {"gemma2_plt": 1}}
+    block["settings"] = dict.fromkeys(cs.SETTINGS) | {"per_family": 100}
+    block["analysis"] = {"primary": "resample", "where": "on50", "boot": 200}
+    monkeypatch.setattr(cs, "check_frozen", dict)
+    monkeypatch.setattr(cs, "d11_config", lambda text: block)
+    monkeypatch.setattr(cs, "d11_section", lambda text: text)
+    monkeypatch.setattr(sys, "argv", ["x", str(tmp_path)])
+    x = np.arange(12.0)
+    level = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
+    level |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
+    one = circuits(list(level), level, 3).assign(n_cand=9, n_background=1, n_pool=12, t_x=0.0)
+    more = dict.fromkeys(("exact_clean", "exact_restore", "path20", "atp_base", "half"), x)
+
+    def land(p):
+        c = one[one.family == p["family"]].assign(pid=p["pid"])
+        c.to_parquet(tmp_path / f"{p['pid']}_circuits.parquet")
+        density_scores(**more).assign(pid=p["pid"]).to_parquet(
+            tmp_path / f"{p['pid']}_scores.parquet"
+        )
+
+    ps = cs.prompts("test", 100)
+    for p in ps[1::12] + ps[::12]:
+        land(p)
+    with pytest.raises(SystemExit, match="not in this run"):
+        ac.main()
+    for p in ps[1::12]:  # also when only its circuits are there
+        (tmp_path / f"{p['pid']}_scores.parquet").unlink()
+    with pytest.raises(SystemExit, match="not in this run"):
+        ac.main()
+    for p in ps[1::12]:
+        for f in tmp_path.glob(f"{p['pid']}_*"):
+            f.unlink()
+    capsys.readouterr()
+    ac.main()
+    out = capsys.readouterr().out
+    assert "8 of 93 prompts" in out and "included: 8" in out and "missing output" not in out
+    for f in tmp_path.glob(f"{ps[12]['pid']}_*"):
+        f.unlink()
+    with pytest.raises(SystemExit, match="not finished"):
+        ac.main()
 
 
 def test_whole_analysis_on_a_dev_folder(monkeypatch, tmp_path, capsys):
