@@ -5,11 +5,11 @@
 Loss of a circuit S of size K, both 0 at best and 1 for the empty circuit:
   keep    |m(S on, rest off) - m(clean)| / |m(clean) - m(none)|
   remove  |m(S off, rest on) - m(none)|  / |m(clean) - m(none)|
-Prompts with |m(clean) - m(none)| < 0.5 are left out, as in D10.
+Prompts with m(clean) - m(none) < 0.5 are left out: signed scores look for features that support the
+answer. ``loss`` is capped at 1, ``raw`` is not.
 
-D11's contrasts, with every choice D11 fixes given on the command line:
-
-    python experiments/analyze_context.py FOLDER --baseline resample --where on50 --best exact_ends
+D11's contrasts are read on ``--baseline``. For a test run the settings come from D11's json block;
+D11's density rule is read on its own dev pilot only, any other dev run needs ``--where``.
 """
 
 from __future__ import annotations
@@ -29,6 +29,10 @@ MIN_GAP = 0.5
 KEY = ["pid", "family", "baseline"]
 MAIN_KS = (10, 20, 30)  # D11: up to ``nominate``
 MARGIN, ALPHA = 0.05, 0.05
+FAMILIES = ["ioi", "sva", "factual"]
+CONTROL = "random"  # D11's positive control
+WITHHELD = "no verdict: insensitive loss"
+Arm = tuple[str, str]  # (score, sign)
 
 
 def read(folder: Path, kind: str) -> pd.DataFrame:
@@ -36,61 +40,103 @@ def read(folder: Path, kind: str) -> pd.DataFrame:
 
 
 def losses(c: pd.DataFrame) -> pd.DataFrame:
-    """``c`` with ``loss``, prompts whose candidates move the metric by under MIN_GAP dropped."""
-    gap = (c.full_m - c.none_m).abs()
+    """``c`` with ``raw`` and ``loss`` (= raw capped at 1), without small gaps."""
+    gap = c.full_m - c.none_m
     end = np.where(c.kind == "keep", c.full_m, c.none_m)
-    return c.assign(loss=(c.m - end).abs() / gap)[gap >= MIN_GAP]
+    raw = (c.m - end).abs() / gap
+    raw = raw.where(np.isfinite(raw))  # never a capped loss of 1
+    return c.assign(raw=raw, loss=raw.clip(upper=1))[gap >= MIN_GAP]
 
 
 def paired(c: pd.DataFrame, a: str, b: str, sign: str = "signed") -> pd.DataFrame:
     """Per prompt, loss of score ``a`` minus loss of ``b`` (above 0: ``b`` is better)."""
     ix = [*KEY, "kind", "k"]
     t = c[(c.sign == sign) & c.score.isin([a, b])].pivot(index=ix, columns="score", values="loss")
-    return (t[a] - t[b]).rename("diff").reset_index()
+    return (t[a] - t[b]).rename("diff").dropna().reset_index()
 
 
-def prompt_loss(c: pd.DataFrame, baseline: str, arms: list[tuple[str, str]]) -> pd.DataFrame:
-    """L of D11: per prompt (index pid, family) and (score, sign), the mean over keep / remove and
-    MAIN_KS of the loss capped at 1. A prompt that lacks any cell of any arm is NaN in all arms,
-    so every contrast is read on the same prompts."""
-    c = c[(c.baseline == baseline) & c.k.isin(MAIN_KS)]
-    t = c.assign(loss=c.loss.clip(upper=1)).pivot(
-        index=["pid", "family"], columns=["score", "sign", "kind", "k"], values="loss"
-    )
-    cells = [(*a, kind, k) for a in arms for kind in ("keep", "remove") for k in MAIN_KS]
-    if absent := [x for x in cells if x not in t]:
-        raise SystemExit(f"no circuits for {absent}")
-    t = t[cells].where(t[cells].notna().all(axis=1))
-    mean = {
-        a: t[[(*a, *x[2:]) for x in cells if x[:2] == a]].mean(axis=1, skipna=False) for a in arms
-    }
-    return pd.DataFrame(mean)
-
-
-def contrasts(where: str, best: str) -> dict[str, tuple[tuple[str, str], tuple[str, str]]]:
-    """D11's differences L(first) - L(second); the first one is primary, the rest one family."""
-    clean = ("exact_clean", "signed")
-    return {
-        "context": (("exact_ends", "signed"), (f"exact_{where}", "signed")),
-        "context, one end": (clean, ("exact_ends", "signed")),
+def contrasts(where: str | None) -> dict[str, tuple[Arm, Arm]]:
+    """D11's differences L(first) - L(second): "context" is primary, absent when no density is
+    readable (``where`` None); the next four are one family; the last is the positive control."""
+    clean, both = ("exact_clean", "signed"), ("exact_ends", "signed")
+    first = {"context": (both, (f"exact_{where}", "signed"))} if where else {}
+    return first | {
+        "context, one end": (clean, both),
         "approximation": (("atp_clean", "signed"), clean),
         "sign": (("exact_clean", "abs"), clean),
-        "cheap": ((best, "signed"), ("path20", "signed")),
+        "cheap": (("path20", "signed"), both),
+        CONTROL: (("random", "abs"), both),
     }
 
 
-def boot_means(d: pd.DataFrame, cluster: pd.Series, n: int, seed: int = 0) -> np.ndarray:
-    """[n, columns] means of ``d`` over resampled clusters, drawn within each family with one set
-    of draws for all columns. One cluster per prompt = the plain bootstrap of prompts."""
-    rng = np.random.default_rng(seed)
-    total, count = np.zeros((n, d.shape[1])), np.zeros((n, 1))
-    for _, g in d.groupby("family"):
+def cells(arms: list[Arm]) -> list[tuple]:
+    return [(*a, kind, k) for a in arms for kind in ("keep", "remove") for k in MAIN_KS]
+
+
+def status(c: pd.DataFrame, run: pd.Series, arms: list[Arm]) -> pd.Series:
+    """Why each prompt of ``run`` (pid -> family) is in or out of D11's contrasts; ``c`` holds one
+    baseline."""
+    if extra := sorted(set(zip(c.pid, c.family, strict=True)) - set(run.items())):
+        raise SystemExit(f"prompts that are not in this run: {extra}")
+    out, need = {}, set(cells(arms))
+    for pid in run.index:
+        d = c[c.pid == pid]
+        if d.empty:
+            out[pid] = "missing output"
+            continue
+        ends = d[["full_m", "none_m", "reach_m"]].drop_duplicates()
+        if len(ends) > 1 or not np.isfinite(ends.to_numpy()).all():
+            out[pid] = "not finite" if len(ends) == 1 else "endpoints disagree"
+            continue
+        gap = float(ends.full_m.iloc[0] - ends.none_m.iloc[0])
+        at = pd.MultiIndex.from_frame(d[["score", "sign", "kind", "k"]])
+        if gap < MIN_GAP:
+            out[pid] = "reversed gap" if gap <= -MIN_GAP else "small gap"
+        elif need - set(at):
+            out[pid] = "missing circuit"
+        else:
+            out[pid] = "included" if np.isfinite(d.m[at.isin(need)]).all() else "not finite"
+    return pd.Series(out)
+
+
+def wide(c: pd.DataFrame, arms: list[Arm], value: str = "loss") -> pd.DataFrame:
+    """[prompt, (score, sign, kind, k)] of the included prompts of one baseline."""
+    ix = ["score", "sign", "kind", "k"]
+    t = c.pivot(index=["pid", "family"], columns=ix, values=value)[cells(arms)]
+    if not np.isfinite(t.to_numpy()).all():
+        raise ValueError("included prompts must have every cell")
+    return t
+
+
+def per_arm(t: pd.DataFrame) -> pd.DataFrame:
+    """L of D11: mean over the columns (keep / remove and K) of each arm."""
+    return t.T.groupby(level=["score", "sign"], sort=False).mean().T
+
+
+def differences(level: pd.DataFrame, todo: dict[str, tuple[Arm, Arm]]) -> pd.DataFrame:
+    return pd.DataFrame({k: level[x] - level[y] for k, (x, y) in todo.items()})
+
+
+def boot_families(d: pd.DataFrame, cluster: pd.Series, n: int, seed: int = 0) -> dict:
+    """Family -> [n, columns] means of ``d`` over its resampled clusters, one set of draws for all
+    columns. One cluster per prompt = the plain bootstrap of prompts."""
+    if not cluster.index.equals(d.index) or cluster.isna().any():
+        raise ValueError("every prompt needs a cluster")
+    if not np.isfinite(d.to_numpy()).all():
+        raise ValueError("differences must be finite")
+    rng, out = np.random.default_rng(seed), {}
+    for f, g in d.groupby("family"):
         parts = g.groupby(cluster.loc[g.index].to_numpy())
         sums, sizes = parts.sum().to_numpy(), parts.size().to_numpy()
         ix = rng.integers(len(sizes), size=(n, len(sizes)))
-        total += sums[ix].sum(1)
-        count += sizes[ix].sum(1, keepdims=True)
-    return total / count
+        out[f] = sums[ix].sum(1) / sizes[ix].sum(1, keepdims=True)
+    return out
+
+
+def boot_means(d: pd.DataFrame, cluster: pd.Series, n: int, seed: int = 0) -> np.ndarray:
+    """[n, columns] pooled means; each family keeps its share of the prompts in every resample."""
+    share = d.groupby("family").size() / len(d)
+    return sum(share[f] * b for f, b in boot_families(d, cluster, n, seed).items())
 
 
 def holm(p: np.ndarray) -> np.ndarray:
@@ -108,12 +154,15 @@ def verdict(mean: float, p_zero: float, p_same: float) -> str:
     return "undecided"
 
 
-def decide(d: pd.DataFrame, cluster: pd.Series, n: int = 10_000) -> pd.DataFrame:
+def decide(
+    d: pd.DataFrame, cluster: pd.Series, n: int = 10_000, alone: tuple[str, ...] = ()
+) -> pd.DataFrame:
     """One row per contrast (columns of ``d``, per-prompt differences without NaN).
 
     ``p_zero`` two-sided against 0 and ``p_same`` the larger of the two one-sided p against
-    -/+ MARGIN, both from the bootstrap; Holm over all but the first column, for each of the two
-    apart. The intervals are not corrected. ``general``: the same sign in every family."""
+    -/+ MARGIN, both read off the tails of the percentile bootstrap; Holm over the columns not in
+    ``alone``, for each of the two apart. The intervals are not corrected. ``general``: all three
+    families are there with the sign of the pooled mean (only meant for a difference)."""
     b = boot_means(d, cluster, n)
 
     def tail(hits):
@@ -124,12 +173,31 @@ def decide(d: pd.DataFrame, cluster: pd.Series, n: int = 10_000) -> pd.DataFrame
         out[f"lo{name}"], out[f"hi{name}"] = np.percentile(b, [level, 100 - level], axis=0)
     out["p_zero"] = np.minimum(2 * np.minimum(tail(b <= 0), tail(b >= 0)), 1)
     out["p_same"] = np.maximum(tail(b <= -MARGIN), tail(b >= MARGIN))
+    family = ~out.index.isin(alone)
     for p in ("p_zero", "p_same"):
-        out[p] = np.r_[out[p].iloc[:1], holm(out[p].iloc[1:].to_numpy())]
-    fam = d.groupby("family").mean()
+        out.loc[family, p] = holm(out.loc[family, p].to_numpy())
+    fam = d.groupby("family").mean().reindex(FAMILIES)
     out["general"] = (np.sign(fam) == np.sign(d.mean())).all()
     out["verdict"] = [verdict(*x) for x in out[["mean", "p_zero", "p_same"]].to_numpy()]
-    return out.join(fam.T)
+    return out
+
+
+def withhold(r: pd.DataFrame, both_lost: pd.Series, control: str) -> pd.DataFrame:
+    """No equivalence from a loss that cannot tell: the positive control does not matter, or both
+    raw losses are >= 1 in over half of the contrast's paired cells."""
+    deaf = (r.verdict == verdict(0, 1, 0)) & ((both_lost[r.index] > 0.5) | (control != "matters"))
+    return r.assign(both_lost=both_lost, verdict=r.verdict.mask(deaf, WITHHELD))
+
+
+def by_family(d: pd.DataFrame, cluster: pd.Series, n: int) -> pd.DataFrame:
+    """Mean and 90% interval of every contrast within each family."""
+    b = boot_families(d, cluster, n)
+    rows = {}
+    for f, g in d.groupby("family"):
+        lo, hi = np.percentile(b[f], [5, 95], axis=0)
+        for j, k in enumerate(d):
+            rows[k, f] = {"prompts": len(g), "mean": g[k].mean(), "lo90": lo[j], "hi90": hi[j]}
+    return pd.DataFrame(rows).T
 
 
 def sources() -> dict[str, str]:
@@ -145,30 +213,143 @@ def sources() -> dict[str, str]:
 
 
 def pick_density(s: pd.DataFrame, baseline: str, least: float = 0.5) -> str | None:
-    """D11's rule for the context score, on dev: 50% on if two draws agree there, else the
-    density where they agree most, else None (unreadable)."""
+    """D11's rule for the context score: 50% on if two draws agree there, else the better of 10%
+    and 90%, else None (unreadable). A constant draw ranks nothing: agreement 0."""
     d = s[s.baseline == baseline]
-    agree = {w: reliability(d, w).agree.mean() for w in densities(s)}
-    best = "on50" if agree.get("on50", 0) >= least else max(agree, key=agree.get)
+    agree = {}
+    for w in ("on50", "on10", "on90"):
+        if len(draws(d, w)) != 2 or not np.isfinite(d[draws(d, w)].to_numpy()).all():
+            raise SystemExit(f"D11's rule needs two finite draws at {w}")
+        agree[w] = reliability(d, w).agree.fillna(0).mean()
+    print(
+        f"\nmean agreement of two draws, {baseline}: { {k: round(v, 3) for k, v in agree.items()} }"
+    )
+    best = "on50" if agree["on50"] >= least else max(("on10", "on90"), key=agree.get)
     return best if agree[best] >= least else None
 
 
-def report_d11(c: pd.DataFrame, raw: pd.DataFrame, a: argparse.Namespace) -> None:
-    todo = contrasts(a.where, a.best)
-    arms = list(dict.fromkeys(x for pair in todo.values() for x in pair))
-    every = prompt_loss(c, a.baseline, arms)
-    loss = every.dropna()
-    seen = raw[raw.baseline == a.baseline].pid.nunique()
-    print(
-        f"\nD11, {a.baseline}: {seen} prompts, {seen - len(every)} under the gap of {MIN_GAP}, "
-        f"left out for a missing circuit: {sorted(set(every.index) - set(loss.index))}"
+def manifest(folder: Path) -> tuple[dict, pd.Series]:
+    """Settings of the run and every prompt it should have (pid -> family), from its settings and
+    not from the folder's name or the files it left."""
+    from context_sweep import SETTINGS, prompts
+
+    runs = [json.loads(f.read_text("utf-8")) for f in sorted(folder.glob("run_*.json"))]
+    same = ("dict", "split", "per_family", *SETTINGS)
+    if len({json.dumps([r[k] for k in same]) for r in runs}) != 1:
+        raise SystemExit(f"{folder}: its run_*.json files are not of one run")
+    ps = prompts(runs[0]["split"], runs[0]["per_family"])
+    return runs[0], pd.Series({p["pid"]: p["family"] for p in ps})
+
+
+def approved(run: dict) -> dict:
+    """D11's ``analysis`` block; refuses unless D11 and the code are the frozen ones and ``run`` is
+    the run D11 approves."""
+    from context_sweep import check_config, check_frozen, d11_config, d11_section
+
+    check_frozen()
+    config = d11_config(d11_section((ROOT / "DECISIONS.md").read_text("utf-8")))
+    check_config(argparse.Namespace(**run), config)
+    return config["analysis"]
+
+
+def endpoints(c: pd.DataFrame) -> pd.DataFrame:
+    """What the background alone costs, by family and by whether the donor has the prompt's
+    length: R = |reach - full| / gap, 0 when all ranked candidates together restore the prompt."""
+    e = c.drop_duplicates("pid")
+    e = e.assign(R=(e.reach_m - e.full_m).abs() / (e.full_m - e.none_m), length="any length")
+    split = np.where(e.n_pos == e.donor_n_pos, "same length", "other length")
+    g = pd.concat([e, e.assign(length=split)]).groupby(["family", "length"])
+    return pd.DataFrame(
+        {
+            "prompts": g.size(),
+            "R": g.R.median(),
+            "R max": g.R.max(),
+            "R >= 1": g.R.agg(lambda r: (r >= 1).mean()),
+            "none_kl": g.none_kl.median(),
+            "donors": g.donor.nunique(),
+            "most used": g.donor.agg(lambda x: x.value_counts().max()),
+        }
     )
-    print(loss.mean().round(3).to_string())
-    d = pd.DataFrame({k: loss[x] - loss[y] for k, (x, y) in todo.items()})
-    pid = d.index.get_level_values("pid")
-    own, template = pd.Series(pid, d.index), pd.Series(pid.map(sources()), d.index)
-    print(f"\nprompts resampled\n{decide(d, own, a.boot).round(3).to_string()}")
-    print(f"\ntemplates resampled (robustness)\n{decide(d, template, a.boot).round(3).to_string()}")
+
+
+def sensitivity(c: pd.DataFrame, pair: dict, arms: list[Arm], n: int) -> pd.DataFrame:
+    """The first contrast under other losses; ``reach`` measures keep against the best the ranked
+    candidates can do, on prompts where that is at least MIN_GAP away from the empty circuit."""
+    loss, raw = wide(c, arms), wide(c, arms, "raw")
+    far = c[(c.reach_m - c.none_m).abs() >= MIN_GAP]
+    near = ((far.m - far.reach_m).abs() / (far.reach_m - far.none_m).abs()).clip(upper=1)
+    views = {
+        "as in D11": loss,
+        "keep": loss.xs("keep", axis=1, level="kind", drop_level=False),
+        "remove": loss.xs("remove", axis=1, level="kind", drop_level=False),
+        "uncapped": raw,
+    }
+    if len(far):
+        keep = far.assign(near=near)
+        views["keep, reach prompts"] = views["keep"].loc[wide(keep, arms).index]
+        views["keep against reach"] = wide(keep, arms, "near").xs(
+            "keep", axis=1, level="kind", drop_level=False
+        )
+    rows = {}
+    for name, t in views.items():
+        d = differences(per_arm(t), pair)
+        b = boot_means(d, own(d), n)[:, 0]
+        lo, hi = np.percentile(b, [2.5, 97.5])
+        rows[name] = {"prompts": len(d), "mean": d.iloc[:, 0].mean(), "lo95": lo, "hi95": hi}
+    return pd.DataFrame(rows).T
+
+
+def own(d: pd.DataFrame) -> pd.Series:
+    """Each prompt its own cluster."""
+    return pd.Series(d.index.get_level_values("pid"), d.index)
+
+
+def report_d11(
+    raw: pd.DataFrame, run: pd.Series, baseline: str, where: str | None, boot: int, final: bool
+) -> None:
+    """D11's contrasts on one baseline. ``run``: every prompt it should have; ``final`` (the test
+    split) stops when one has no output."""
+    raw = raw[raw.baseline == baseline]
+    todo = contrasts(where)
+    arms = list(dict.fromkeys(x for pair in todo.values() for x in pair))
+    why = status(raw, run, arms)
+    print(f"\nD11, {baseline}, context {where or 'UNREADABLE: no primary verdict'}")
+    for word, g in why.groupby(why):
+        print(f"{word}: {len(g)}" + ("" if word == "included" else f" {sorted(g.index)}"))
+    print(pd.crosstab(run.rename("family"), why.rename("status")))
+    if final and (why == "missing output").any():
+        raise SystemExit("the run is not finished: no verdicts")
+    c = losses(raw[raw.pid.isin(why.index[why == "included"])])
+    if c.empty:
+        raise SystemExit("no prompt left")
+    print(f"\nthe empty circuit and the background\n{endpoints(c).round(2).to_string()}")
+    level, lost = per_arm(wide(c, arms)), wide(c, arms, "raw") >= 1
+    lengths = c.drop_duplicates("pid").set_index(["pid", "family"])
+    same = (lengths.n_pos == lengths.donor_n_pos).loc[level.index].rename("same length")
+    table = {"all": level.mean()} | {f: g.mean() for f, g in level.groupby("family")}
+    table |= {f"same length {k}": g.mean() for k, g in level.groupby(same)}
+    print(f"\nmean L\n{pd.DataFrame(table).round(3).to_string()}")
+    shares = pd.concat({"all": lost.mean()} | {f: g.mean() for f, g in lost.groupby("family")})
+    print(f"\nshare of raw losses >= 1\n{shares.unstack(['kind', 'k']).round(2).to_string()}")
+
+    d = differences(level, todo)
+    both = pd.Series({k: (lost[x] & lost[y]).to_numpy().mean() for k, (x, y) in todo.items()})
+    alone = ("context", CONTROL)
+    template = pd.Series(d.index.get_level_values("pid").map(sources()), d.index)
+    ok = decide(d, own(d), boot, alone).verdict[CONTROL]  # sensitivity is judged on prompts
+    for name, cluster in (("prompts", own(d)), ("templates (robustness)", template)):
+        r = withhold(decide(d, cluster, boot, alone), both, ok)
+        print(f"\n{name} resampled\n{r.round(3).to_string()}")
+    print(f"\nby family, prompts resampled\n{by_family(d, own(d), boot).round(3).to_string()}")
+    sizes = template.groupby("family").agg(
+        templates="nunique", largest=lambda x: x.value_counts().max()
+    )
+    print(f"\n{sizes}")
+    if where:
+        pair = {"context": todo["context"]}
+        print(
+            f"\ncontext under other losses\n{sensitivity(c, pair, arms, boot).round(3).to_string()}"
+        )
 
 
 def densities(s: pd.DataFrame) -> list[str]:
@@ -226,6 +407,7 @@ def ceiling(e: pd.DataFrame) -> pd.DataFrame:
     """``ends`` averaged over prompts, with ``ceiling`` = sqrt(mean ``agree``): no predictor that
     does not see the draw can have a higher expected agreement with it (Cauchy-Schwarz on the rank
     vectors, whatever errors the features share). No value when the draws do not agree at all."""
+    e = e.assign(agree=e.agree.fillna(0))  # a constant draw ranks nothing, as in D11's rule
     t = e.groupby(["baseline", "where"], sort=False).mean(numeric_only=True)
     n = e.groupby(["baseline", "where"], sort=False).pid.nunique()
     return t.assign(ceiling=np.sqrt(t.agree.where(t.agree > 0)), prompts=n)
@@ -256,13 +438,20 @@ def d10_gap(s: pd.DataFrame, d10: Path) -> pd.DataFrame:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("folder", type=Path)
-    ap.add_argument("--baseline", help="run D11's contrasts on this baseline")
-    ap.add_argument("--where", default="on50", help="D11's context, on<percent>")
-    ap.add_argument("--best", default="exact_ends", help="D11's best exact score on dev")
-    ap.add_argument("--boot", type=int, default=10_000)
+    ap.add_argument("--baseline", choices=["resample", "zero"], help="default: D11's primary")
+    ap.add_argument("--where", choices=["on50", "on10", "on90"], help="D11's P, dev runs only")
+    ap.add_argument("--boot", type=int, help="dev runs only")
     a = ap.parse_args()
+    run, wanted = manifest(a.folder)
+    fixed = {"primary": "resample", "where": a.where, "boot": a.boot or 10_000}
+    if final := run["split"] == "test":
+        if a.where or a.boot:
+            ap.error("on the test split --where and --boot come from D11")
+        fixed = approved(run)
+    baseline = a.baseline or fixed["primary"]
     pd.set_option("display.width", 200, "display.max_columns", 40, "display.max_rows", 200)
     raw, s = read(a.folder, "circuits"), read(a.folder, "scores")
+    raw = raw[raw.pid.isin(s.pid)]  # without its scores a prompt counts as missing output
     c = losses(raw)
     kept = s.merge(c[["pid", "baseline"]].drop_duplicates(), on=["pid", "baseline"])
     one = raw.drop_duplicates(KEY)
@@ -272,7 +461,10 @@ def main() -> None:
         .round(2)
         .to_string()
     )
-    print(f"\nprompts kept per baseline: {c.groupby('baseline').pid.nunique().to_dict()}")
+    print(
+        "\nExploratory tables: every prompt with a gap and every circuit there is, not D11's set."
+    )
+    print(f"prompts kept per baseline: {c.groupby('baseline').pid.nunique().to_dict()}")
     for (base, kind), d in c.groupby(["baseline", "kind"]):
         t = d.pivot_table(index=["score", "sign"], columns="k", values="loss", aggfunc="median")
         print(f"\nmedian loss, {base}, {kind}\n{t.sort_values(10).round(2)}")
@@ -295,10 +487,12 @@ def main() -> None:
     print(f"\neffect of the half gate over the full effect, pool\n{midpoint(kept).round(2)}")
     for where in densities(s):
         print(f"\nagreement of two draws at {where}\n{reliability(kept, where).round(2)}")
-    if a.baseline:
-        report_d11(c, raw, a)
-    if "_dev_" in a.folder.name:
-        print(f"\ncontext D11 would take: { {b: pick_density(kept, b) for b in set(s.baseline)} }")
+    if not final and not a.where:
+        if run["dict"] != "gemma2_clt" or len(wanted) != 6 or set(s.pid) != set(wanted.index):
+            raise SystemExit("D11's rule is for its finished pilot (CLT, 6 prompts); give --where")
+        fixed["where"] = pick_density(s, "resample")
+    report_d11(raw, wanted, baseline, fixed["where"], fixed["boot"], final)
+    if not final:
         d10 = RESULTS / ("raw_d10_clt" if "clt" in a.folder.name else "raw_d10_plt")
         print(f"\nexact_clean against D10\n{d10_gap(s, d10)}")
 

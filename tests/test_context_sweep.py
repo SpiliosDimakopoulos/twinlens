@@ -19,7 +19,7 @@ from test_ct import PROMPT, TARGET, special_ids, tiny_clt, tiny_llama  # noqa: E
 
 from twinlens.ct.audit import real_model  # noqa: E402
 from twinlens.ct.fast import Intervener  # noqa: E402
-from twinlens.ct.gates import Gates, activations_at  # noqa: E402
+from twinlens.ct.gates import Gates, activations_at, path_gradient  # noqa: E402
 
 DONORS = [torch.tensor([0, 7, 4, 1, 2, 5, 6, 8]), torch.tensor([0, 7, 1])]
 ARGS = {
@@ -103,6 +103,49 @@ def test_donor_only_features_are_background(model):
     assert c.none_m["resample"].iloc[0] == pytest.approx(float(ref[0]), abs=1e-3)
     assert c.reach_m["resample"].iloc[0] == pytest.approx(float(ref[1]), abs=1e-3)
     assert abs(float(ref[1] - c.full_m["resample"].iloc[0])) > 1e-4
+
+
+def test_circuits_and_path_scores_with_background(model):
+    """Nonempty keep and remove against the reference engine, and the path score against finite
+    differences on the path that moves the donor-only features too."""
+    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
+    args = SimpleNamespace(**ARGS | {"greedy": 0, "nominate": 1000})
+    res = cs.run_prompt(model, p | {"donors": DONORS[:1]}, args)
+    s, c = (res[k].query("baseline == 'resample'") for k in ("scores", "circuits"))
+    feats = feats_of(model)
+    n = len(feats)
+    assert [tuple(f) for f in s[["layer", "pos", "feature"]].to_numpy().tolist()] == feats
+    run = cs.active_under(model, PROMPT, activations_at(model, DONORS[0], feats[:0])[1])
+    both = feats + sorted(set(run) - set(feats))
+    base = torch.tensor([run.get(f, 0.0) for f in both])
+    c = c[(c.score == "exact_clean") & (c.sign == "signed")].set_index(["kind", "k"]).m
+    order = np.argsort(-s.exact_clean.to_numpy(), kind="stable")
+    rows, want = [], []
+    for k in (3, 5):
+        top = torch.tensor(order[:k].copy())
+        keep, remove = base.clone(), torch.full((len(both),), torch.nan)
+        keep[top], remove[top] = torch.nan, base[top]
+        rows += [keep, remove]
+        want += [c["keep", k], c["remove", k]]
+    got = metric(Intervener(model, PROMPT, both).run(torch.stack(rows)))
+    np.testing.assert_allclose(got, want, atol=1e-3)
+    assert np.ptp(want) > 1e-2
+
+    eps, top = 1e-3, np.argsort(-s.path20.abs().to_numpy())[:3].tolist()
+    ts = (torch.arange(20) + 0.5) / 20
+    with real_model(model):
+        gates = Gates(model, PROMPT, both, base)
+        whole = path_gradient(gates, metric, 20)
+        alone = path_gradient(Gates(model, PROMPT, feats, base[:n]), metric, 20)
+        up = ts[:, None, None].repeat(1, 3, gates.n)
+        up[:, range(3), top] += eps
+        down = up.clone()
+        down[:, range(3), top] -= 2 * eps
+        v = [gates.values(x.reshape(-1, gates.n), metric).reshape(20, 3) for x in (up, down)]
+    slope = ((v[0] - v[1]) / (2 * eps)).mean(0)
+    np.testing.assert_allclose(s.path20, whole[:n], atol=1e-5)
+    np.testing.assert_allclose(s.path20.to_numpy()[top], slope, rtol=0.1, atol=2e-2)
+    assert whole[n:].abs().max() > 1e-4 and (whole[:n] - alone).abs().max() > 1e-4
 
 
 def _scores(**cols):
