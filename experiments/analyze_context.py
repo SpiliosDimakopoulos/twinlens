@@ -55,6 +55,25 @@ def reliability(s: pd.DataFrame, prefix: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def ends(s: pd.DataFrame) -> pd.DataFrame:
+    """Rank agreement of the context-averaged effects with the effects at the two ends. Near 1, the
+    contexts add nothing to noising (one off, all on) and denoising (one on, all off)."""
+    pairs = {
+        "ctx~restore": ("exact_ctx", "exact_restore"),
+        "dense~clean": ("exact_dense", "exact_clean"),
+        "restore~clean": ("exact_restore", "exact_clean"),
+        "ctx~atp_base": ("exact_ctx", "atp_base"),
+        "ctx~path20": ("exact_ctx", "path20"),
+        "clean~atp_clean": ("exact_clean", "atp_clean"),
+    }
+    rows = [
+        {"pid": pid, "baseline": b}
+        | {k: spearmanr(d[x], d[y]).statistic for k, (x, y) in pairs.items()}
+        for (pid, b), d in s.groupby(["pid", "baseline"])
+    ]
+    return pd.DataFrame(rows)
+
+
 def d10_gap(s: pd.DataFrame, d10: Path) -> pd.DataFrame:
     """exact_clean against D10's stored zero ablations (T1, s = 0; exact = -real_dm)."""
     ix, rows = ["layer", "pos", "feature"], []
@@ -85,12 +104,15 @@ def main() -> None:
         ("atp_clean", "exact_clean"),
         ("path20", "exact_ctx"),
         ("exact_clean", "exact_dense"),
+        ("exact_restore", "exact_ctx"),
+        ("atp_base", "exact_ctx"),
     ]
     for x, y in pairs:
         t = paired(c, x, y)
         g = t.groupby(["baseline", "kind", "k"])["diff"].agg(["median", lambda v: (v > 0).mean()])
         print(f"\nloss({x}) - loss({y}): median, share of prompts above 0")
         print(g.set_axis(["median", "share"], axis=1).unstack("k").round(2))
+    print(f"\nrank agreement with the two ends\n{ends(s).round(2)}")
     for prefix in ("ctx", "dense"):
         print(f"\nsplit-half reliability of exact_{prefix}\n{reliability(s, prefix).round(2)}")
     if "_dev_" in a.folder.name:
