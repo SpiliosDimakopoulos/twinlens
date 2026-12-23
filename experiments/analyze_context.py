@@ -380,7 +380,7 @@ def sensitivity(c: pd.DataFrame, pair: dict, arms: list[Arm], n: int) -> pd.Data
 
 def views(c: pd.DataFrame, where: str, n: int) -> str:
     """The primary contrast and the matched end on D11's prompts with one thing changed: the
-    measure (logit difference to the donor's answer, KL to the clean run), K, or the density."""
+    measure (logit difference to the contrast token, KL to the clean run), K, or the density."""
 
     def loss_of(value: str, least: float) -> pd.Series:
         full, none = c[f"full_{value}"], c[f"none_{value}"]
