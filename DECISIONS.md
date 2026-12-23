@@ -436,3 +436,235 @@ activations, Δ = value − live, and Δ · W_dec added at the feature-output ho
 position is unembedded, and the T2 patterns are cached once per prompt. `tests/test_ct.py`
 checks that it equals `feature_intervention` to 1e-4 (PLT and CLT, T1 and T2). The design of
 D10 is unchanged. The one CLT prompt run with the old path is discarded unread.
+
+## D11. Does the context in which an effect is measured decide which circuit it selects? Fixed before any test number (2026-12-23)
+
+**Question.** Scores rank the same pool of features and circuits are the top K. How much circuit loss comes from approximating
+an effect (attribution patching against the exact effect), how much from the sign treatment, how much from the context in which
+the exact effect is measured, and can a cheap score avoid the last part?
+
+**Not claimed as new:** averaging effects over contexts, set-size effects, signed against magnitude (2610.04017), "better effects do not
+give better circuits" (2403.17806, 2504.13151), integrated gradients on the joint path, selecting from noising and denoising together (2505.10039,
+heads and MLP edges), effects from random subsets (2404.11534; 2610.21261 on SAE features), attribution patching checked against exact feature
+effects (2403.19647), a pre-registered circuit study (2608.13754), an equivalence test of a circuit (2410.13032).
+
+**Definitions** (as the frozen code computes them).
+- m = logit of the answer token minus the mean logit of the vocabulary, last position. dld = logit of the answer minus logit of the prompt's own contrast
+  token (ioi: the other name, sva: the other verb form, factual: another object). kl = KL(clean run || edited run) over the whole vocabulary, in nats.
+- Candidates: the features (layer, position, id) that are active on the prompt; the engine computes effects on the
+  real model: (gate - 1) x (live activation - off value) x decoder is added to the real MLP output, everything after it is recomputed, attention and norms
+  too. So the part of the MLP the dictionary does not reconstruct is never removed and responds live.
+- Donor: another prompt of the same family and split with another answer, the closest in tokens, ties by a seed from the prompt's name. The donor's embeddings
+  are laid on this prompt's positions: first token to first token, the others counted from the end; a position without a partner keeps its own
+  embedding. Off value = the activation in that run.
+- Score of a feature = estimated change of m from switching it from off to on, others as the context says: all on (exact_clean), all off (exact_restore), their
+  mean (exact_ends), a random half on (exact_on50: one random order of all features incl. background, its first half on; mean of 2 orders). A feature
+  that is on in a context is measured by switching it off. atp_clean = gradient at all-on x (activation - off value); path20 = the same gradient
+  averaged over 20 steps from all-off to all-on; graph_total = the signed total effect in the attribution graph, scaled by (activation - off) / activation.
+- Pool: the union of the top 30 by value and the top 30 by size of every cheap score (not of the exact ones). Circuit: the first K of the pool by the score,
+  largest first ("signed") or by size ("abs"), ties in pool order.
+
+**Data.** Test split only: the D9 external prompts D10 did not use, 93 in all (ioi 40, sva 13, factual 40). Gemma-2-2B, 426K CLT = primary.
+PLT = secondary, reported apart; equal K is not comparable across dictionaries, so CLT and PLT losses are never subtracted.
+
+**Off state (baseline).** One primary baseline, the other reported apart:
+- noise_all moves the answer, noise_clean_active does not -> primary = donor, all features (also donor-only ones) at donor values
+- mlp_noise moves, noise_all does not -> the transcoder error is the gap: donor + error terms, or zero as primary with that limit stated
+- mlp_noise does not move, corrupt_run does -> KL as the loss, or the denoise direction
+- both noise_all and noise_clean_active move -> donor stays as it is
+- not even corrupt_run moves the answer -> donors are too weak; zero is primary, no redesign of donors after seeing scores
+
+DECIDED by the probe (22 Dec, 24 dev prompts): the first case. KL share of the donor run: noise_all .71 factual, .42 ioi, .91 sva;
+noise_clean_active .22, .14, .57. Primary = `resample`: all features of either run at the donor run's values; zero is reported apart.
+Features active only in the donor run are background: no score ranks them, they are not in the pool, the sample or a circuit's count. They
+follow the rest: off in the empty circuit, in keep and at the path's start; on (free, 0 in the clean run) in clean and remove; random in
+random contexts, as in the probe. The background costs a keep circuit something: `reach` = every ranked candidate on, background off (no floor of the
+loss: a smaller circuit can come closer to the clean run); |reach_m - full_m| /
+gap is reported per family beside the losses. noise_all by length of the donor: KL share .83 equal, .33 unequal; reported split.
+
+**What the probe says about the question (Q1, 3 dev prompts, written before any number of the new dev pilot).** With donors an interior
+context ranks features as a fit of the two ends does (13 of 15 cells on m read "ends", 2 unreadable, none "beyond"); with zero the interior
+draws mostly disagree with each other. So we do NOT expect interior contexts to add anything, and do not claim "context" as a new effect:
+noising against denoising is known. C below stays the primary contrast, now with the expected answer "no difference worth having": two
+exact sweeps at the ends make the interior ones unnecessary for picking circuits. If C comes out as "matters", that is the surprise and is
+reported as such. No density is dropped after dev numbers.
+UPDATE 23 Dec, after both dev runs of the final sweep (5 prompts each, the rest have no gap; no evidence, but it changes what we expect). C on donors: CLT -.001,
++.112 on keep and -.114 on remove; PLT -.081, -.074 and -.087 (the ends better). Zero baseline: CLT +.013, PLT -.051. So we now expect that the ends are
+at least as good as the interior on average, that keep and remove may disagree on CLT, that the end matched to the use beats the interior (9, 10)
+and that it beats the other end (11). The sentence above is kept as it was written.
+
+**Loss.** keep = |m(S on, rest off) - m(clean)| / gap, remove = |m(S off, rest on) - m(none)| / gap, gap = m(clean) - m(none),
+each capped at 1 (no better than the empty circuit; on D10 20% of keep losses at K = 10 are above 1 and would carry the mean).
+Prompts with gap < 0.5 are left out and counted by family, those with gap <= -0.5 apart: signed scores look for features that support
+the answer, and a donor that raises it is no corruption. (Probe, 24 dev prompts, noise_all: 1 small, 0 reversed. So there is no KL fallback.)
+L(score) per prompt = mean of keep and remove over K = 10, 20, 30. K stops at `nominate` = 30: beyond it a circuit is
+filled with features other scores nominated. K = 3, 5, 50, 100 and keep / remove apart are reported, not tested.
+
+**Scores compared,** all signed: atp_clean, exact_clean, exact_ends, path20, exact_on<P>.
+P = 50, the density farthest from both ends. If two draws agree below .5 there (Spearman, mean over the 6 prompts of the new dev pilot, CLT,
+resample, on m), take on10 or on90, the one that agrees more; if neither reaches .5, C is UNREADABLE with these draws: it gets no verdict
+and is reported so, not as a null. on1 and on99 are never taken: they are the ends. The same P holds for every other run.
+RESULT (22 Dec 16:50): P = 50. Agreement of the two draws: factual-00 .47812, factual-01 .64320, ioi-00 .67661, ioi-01 .40947, sva-00 .69968,
+sva-01 .09817, mean .50088, so just above the limit; on10 .709, on90 .820. It passes through sva-00, the prompt with a small gap (.461 without
+it); the rule, written before, takes all 6. The picks of two draws are noisy; contrast 6 is there for that.
+Details of the rule (22 Dec ~12:00, before any number of the new dev pilot was read): the mean runs over all 6 prompts whatever their gap;
+a prompt where a draw is constant has no ranking and counts as agreement 0; an exact tie of on10 and on90 goes to on10.
+
+**Primary contrast (one).** C = L(exact_ends) - L(exact_on<P>): does an interior context select better circuits than what the two ends
+together know? Above 0 = yes. (exact_clean against exact_on<P> is not primary: the plain mean of two ends could already win it.)
+
+**What C can and cannot say.** It asks whether a two-draw interior estimator picks better circuits than the equal-weight mean of the two
+end sweeps, by an amount that matters. It does not test whether the interior holds any other information; "no difference worth having" is
+said of this loss only.
+
+**Is the loss sensitive? (rules set before the new dev pilot, reported for it and for the test run)**
+- Positive control: L(random) - L(exact_ends) must read "matters" by the verdict rule below, uncorrected. If not, no equivalence verdict is
+  given for any contrast. (random has no sign to use: its one ranking of the pool is stored under `abs`.)
+- Of the paired cells of C (prompt x keep / remove x K), the share where both raw losses are >= 1. Above one half: no equivalence verdict.
+  The same share is computed for each secondary contrast on its own cells and withholds that contrast's equivalence only.
+  Both gates are judged on the resampling of prompts, for each dictionary and baseline apart, and hold for the template table too.
+- Reported beside C: C from keep alone, from remove alone and uncapped; the share of raw losses >= 1 by score, K, kind and family;
+  R = |reach_m - full_m| / gap by family; keep relative to reach, min(1, |m(S) - reach| / |reach - none|), where |reach - none| >= 0.5,
+  against the usual keep on the same prompts. The loss relative to clean stays primary whatever these show.
+
+**Secondary contrasts,** Holm-corrected as one family, in this order in the text:
+1. context, the usual form: L(exact_clean) - L(exact_ends)
+2. approximation: L(atp_clean) - L(exact_clean)
+3. sign: L(exact_clean, abs) - L(exact_clean, signed)
+4. cheap estimator: L(path20) - L(exact_ends), above 0 = the exact sweeps buy something. (exact_ends is named now, not picked on dev.)
+5. graph: L(atp_clean) - L(graph_total), both signed, above 0 = the attribution graph picks the better circuit. This is the observation the
+   project began from; on D10's dev prompts the (unsigned) graph won, so the direction is not a surprise and we say so. The unsigned
+   graph_influence is reported beside it, not tested. Reported with it: Spearman of both scores with `exact_clean`, in the pool and in the sample.
+6. more draws: L(exact_ends) - L(exact_on<P>x8), the mean of 8 draws at P in place of 2 (donor baseline only). C compares equal-sized
+   budgets; this asks whether 4 times the interior budget changes the answer. Decided 22 Dec 14:50, whatever the dev pilot shows, before any
+   loss of it was read. The first two of the 8 are the two draws of C. If P is unreadable, 6 is not run and C gets no verdict.
+(5 and 6 were added on 22 Dec after a critical review of the design.)
+
+7. C on keep alone and 8. C on remove alone (mean over K = 10, 20, 30). ADDED 22 Dec ~17:10 AFTER the losses of the CLT dev pilot were read, and because
+   of them, before any test number: on 5 dev prompts C was -.001 but +.112 on keep and -.114 on remove, a null made of two halves that cancel.
+9. matched end on keep: L_keep(exact_restore) - L_keep(exact_on<P>), and 10. matched end on remove: L_remove(exact_clean) - L_remove(exact_on<P>). Each half
+   of the loss with the end whose background it is measured in: 7 and 8 compare P with the mean of both ends, which leaves open whether P beats the right
+   end. Below 0 = an exact sweep in the context of the use picks better than an interior mixture. A prompt without exact_restore circuits is left
+   out of all contrasts.
+11. matching itself: mean of L_keep(exact_clean) - L_keep(exact_restore) and L_remove(exact_restore) - L_remove(exact_clean). Above 0 = the end that fits the use
+   picks better than the other end. 9 and 10 cannot say this: both ends could beat the interior by the same amount on both uses. A verdict on 11 is about
+   the average of the two uses. We say that matching helps BOTH uses only if 11 "matters" and each half has a 95% interval above 0 (uncorrected, and said so);
+   both halves are printed.
+   7 to 10 were ADDED on 22 and 23 Dec, 11 on 23 Dec after a critical review asked for it; its first dev value (PLT, 5 prompts: +.23) was seen while the code was
+   written, after the decision to add it and before this text.
+   9 and 10 ADDED 23 Dec, after the CLT dev losses were read, including the median losses by kind of exact_restore and exact_clean, where the matched end was
+   the best or among the best: a dev-driven hypothesis with a known direction, not a blind one. Before any test number.
+The matched end against the mean of both ends is printed for keep and for remove with an interval, not tested.
+Holm is over eleven (ten without 6). Only these eleven rows and C carry verdicts; the positive control is a gate (it passes or not), no finding. Every other number, also C on keep and on remove in the table of other losses with
+its uncorrected interval, is descriptive.
+
+**A pooled null and its parts** (rule of 23 Dec, after the dev losses, before any test number). A pooled null can hide parts that differ. Each contrast is
+split into five parts: the three families, keep, remove (7 to 10: the families only). Each part gets p_zero from the bootstrap of prompts, Holm over
+the parts of that contrast; a family with fewer than 8 prompts left cannot raise a flag (p = 1), since a bootstrap of a few prompts of one sign always
+gives the smallest p there is. If a part has a corrected p below .05 and a mean of at least the margin in size, "no difference worth having" becomes
+"equal when pooled, a part is flagged". The flag is a caution: it can only weaken an equivalence, and shows neither that the parts differ from each other nor that the
+part is not equivalent. No flag does not prove the parts equal. All parts are printed. The rule holds for C and every secondary contrast.
+
+**Order of the rules** for each contrast: (1) the verdict from the p values; (2) an equivalence is withheld if the positive control fails (then for all contrasts of
+that dictionary and baseline) or if that contrast's own losses are saturated; (3) an equivalence that is left is weakened by a flag. Differences are touched by
+neither. The control is judged on prompts by step 1 alone; flags come from prompts and hold for the template table too.
+"general" is read only for "matters" and "opposite".
+
+**Unit and interval.** The prompt. Mean over prompts of the paired difference; bootstrap of whole prompts, stratified by family, 10,000
+resamples, seed 0. 95% interval for a difference, 90% for equivalence (two one-sided tests at 5%). Templates (sva, factual) resampled
+as clusters as a robustness check, each family keeping its share of the prompts in every resample. The test split has only 4 sva and 6 factual
+templates, so those intervals are rough; the number of templates, the largest one and the reuse of donors are printed by family.
+
+Donors: a prompt can be the donor of others and several can share one, so prompts are not fully independent. The inference is for these prompts with these donors.
+Printed: donors per family, the most used one, and the intervals of all contrasts with prompts that share a donor resampled together. If C's interval
+excludes 0 on prompts and not on donors, or the other way round, the text says so next to the verdict.
+
+**Verdict, with margin 0.05** (losses run 0 to 1). The margin is set by meaning and precision, not by our effects: on D10 (60 dev prompts, CLT) the
+paired difference of two scores has SD .13-.21, so 93 prompts give a 90% half-width of about .02-.04.
+Read in this order, so the cases exclude each other (set before any probe or new dev number):
+- **no difference worth having:** p_same < .05, i.e. the 90% interval is inside (-0.05, 0.05), also when 0 is outside the interval
+- **matters:** p_zero < .05, i.e. the 95% interval excludes 0, and mean >= 0.05
+- **opposite:** the same with mean <= -0.05
+- **undecided:** anything else, said in these words
+The words mean only this: "matters" = a nonzero effect whose estimate is at least the margin, not a proven effect above the margin. The p
+rule decides; the intervals (percentile bootstrap) agree with it up to rounding.
+With B = 10,000 resampled means b: tail(X) = (count of b with X + 1) / (B + 1); p_zero = min(1, 2 min(tail(b <= 0), tail(b >= 0)));
+p_same = max(tail(b <= -0.05), tail(b >= 0.05)). Intervals: percentiles of b, linear interpolation.
+Primary: uncorrected. Secondary: Holm over the eleven p_zero, and apart from that over the eleven p_same (ten where 6 does not exist: the zero
+baseline; the size is printed); their printed intervals are uncorrected
+and the verdict follows the corrected p.
+**Missing circuits.** A prompt that lacks any cell (score, keep / remove, K = 10, 20, 30) of any contrast, e.g. a pool under 30, is left out of
+ALL contrasts and named; nothing is averaged over what is there. Every prompt of the approved run gets one status: missing output or failed, not finite
+(an endpoint), reversed gap, small gap, missing circuit, not finite (a needed cell), included, in this order. On the test split a missing output stops the analysis: it is for finished runs only.
+A result that "matters" counts as general only if its sign is the same in all three families, all present. For equivalence the family
+means and intervals are printed, and only the pooled equivalence is claimed. Inference is conditional on the donors drawn.
+
+**Power, normal approximation** (planted, not from our effects). Chance to claim equivalence with 93 prompts, true difference 0 / .02:
+- C, uncorrected: SD .13: .96 / .72; SD .15: .88 / .61; SD .18: .70 / .47; SD .21: .49 / .34
+- a secondary contrast at the strictest Holm step of eleven: SD .13: .73 / .35; SD .15: .46 / .22; SD .18: .06 / .03; SD .21: 0 / 0
+The table leaves out prompts without a gap, the gates and the rule on parts, all of which lower these chances. The halves have a larger SD (.27-.38 for 8 on dev), so equivalence is practically out of
+reach for 7 to 10: they can find a difference, not exclude one.
+So "undecided" is a live outcome of C, and the margin does not move for it.
+(Corrected 23 Dec: the first version of this table had the two columns mislabelled.)
+
+**Diagnostics, reported and never tested:**
+- top-K overlap (K = 10, 20, 30) of exact_ends with exact_on<P>, with exact_on<P>x8, and of single draws with each other: similar losses from
+  different sets is another finding than the same sets. Draw-to-draw overlap says how noisy the picks are; a Spearman of .5 does not.
+- coverage of the pool: in the 200-feature sample, the share of features outside the pool whose exact_clean is above the pool's K-th value.
+  Pooled over prompts, with the number of candidates per prompt it stands for. Possible for exact_clean only: the sample has no effect at the other contexts. All claims are conditional on the pool.
+- C uncapped with its interval, and C from keep and from remove apart, next to C (already in the list above): capping and cancelling can hide.
+
+**Readability.** ceiling = sqrt(mean over prompts of the agreement of two draws). Rank agreements are read against it, never against 1.
+Over the prompts with a gap; a constant draw counts as agreement 0; no ceiling when the mean agreement is not above 0.
+
+**Acceptance of the new endpoint** (fixed before the run): dev ioi-00, resample: full_m 27.92, none 25.22 / dld 2.36 / kl .91, each +-0.02
+(= the probe's noise_all); zero scores and circuits, and resample exact_clean / atp_clean on shared features, equal to the run of 22 Dec up to
+rank ties; the output folder's fingerprint equals the local one.
+
+**Stops.** First prompt: Gates against Intervener, as in the code. No score, density or K is added after the test run. "Undecided" is never
+written as equivalence.
+
+**Environment.** Checkpoints and library versions are named in the json. The sweep refuses other checkpoints; the analysis refuses shards that differ
+from each other or from the json in either. Each dictionary runs with a model cache of its own. (The CLT dev run lists `gpt2` too: the unit
+tests had put that tokenizer in the server's cache; the sweep never loads it, so it is not in the json.)
+
+**PLT size** (rule written 22 Dec 14:39, before any PLT time or number of this design). h = 93 x the mean over the three families, weighted 40 / 13 / 40,
+of the measured time per PLT dev prompt, on the server type of the full run. h <= 100 hours: all 93 prompts. Else the largest m of 12 with
+h x m / 12 <= 100, and the run is the shards 0..m-1 of 12 (each takes every 12th prompt, so the families stay mixed); m is written in the json
+as "shards". Only time decides m, never a loss. With m < 12 the PLT table says how many prompts it has. CLT always runs all 12.
+RESULT (22 Dec 23:30, from times only): ioi 4709 and 3919 s, sva 2610 and 2467, factual 3510 and 2829 on ccx33: h = 92.3 <= 100, so m = 12, all 93 prompts.
+
+**One headline.** CLT, donor baseline, prompts resampled, is the result; its verdicts are the ones in the abstract. The other tables (PLT, zero baseline,
+templates) are printed whole next to it. A verdict is called general over dictionaries only if PLT on donors gives the same word; if a table gives another
+word (two "undecided" are no agreement), the text says "the verdicts differ" and gives both, and never explains the difference away. ioi has no templates (every prompt is its own cluster).
+
+**Views without verdicts,** fixed now, on D11's prompts, for C, 9, 10 and 11, with uncorrected 95% intervals: the same loss on dld (prompts with dld(clean) - dld(none)
+>= .5) and on kl (kl(none) - kl(clean) >= .1 nat), each beside m on the very same prompts; each K of 3, 5, 10, 20, 30, 50, 100 alone; on10 and on90 in place
+of P. A view that cannot be computed is printed as not available. Measure flag: C under dld or kl has the other sign than C under m on the same
+prompts, and its interval excludes 0. The script prints the flag; if it is up, the abstract says that the sign of the result depends on the measure.
+
+**Prompts that cannot be run.** Only an error of the computation on that prompt counts (out of memory, a numerical check, not finite values that stop the code).
+A lost server, a broken transfer or a full disk is no attempt: the prompt is run again. A failing prompt is tried three times with the same settings, the last
+alone on a newly made server of the same type. If it still fails, it is listed in D11b before the analysis is run, with the error and the dates of the three
+attempts, their logs are kept, and it counts as failed for both baselines. The other prompts of its shard are still run. More than 5 failed prompts of a
+dictionary: no verdict for it.
+
+**No early look.** The analysis prints nothing about results until every prompt of that dictionary is there, in both baselines and all three files with
+the rows their own counts promise, or is listed in D11b. Each dictionary is opened when it is complete. It refuses results made under another D11 or other
+sweep code than the stamp's; the start script refuses to continue such a folder, or one with cut files.
+
+**Deviations** are written, dated, in a section "D11b" of this file, outside the hash of D11, before the analysis is run. A bug found in the analysis file is
+fixed only with an entry there: the old stamp, the old file and its output are kept, a new stamp is made with the same hashes of D11 and of the sweep, both
+outputs are reported and the analysis prints that its file changed.
+
+**History of this text.** 22 Dec 10:00 draft; then the probe (24 dev prompts) and Q1, Q2 decided; 14:50 contrasts 5 and 6; 16:50 P = 50 from the agreement of draws,
+CLT dev pilot; its losses read; 17:10 contrasts 7 and 8; 23 Dec: PLT dev run read, rule on parts, 9 and 10, two critical reviews, 11 and the present
+form of the rules. All dev verdicts come from 5 prompts and only show that the code runs.
+
+```json
+{"settings": {"more_draws": 8, "more_at": "on50", "nominate": 30, "densities": [0.01, 0.1, 0.5], "draws": 2, "greedy": 0, "baselines": ["zero", "resample"], "sample": 200,
+ "max_nodes": null, "per_family": 100}, "analysis": {"primary": "resample", "where": "on50", "boot": 10000},
+ "shards": {"gemma2_clt": 12, "gemma2_plt": 12},
+ "revisions": {"gemma2_clt": {"mntss/clt-gemma-2-2b-426k": "b1e9ab376d07c90d780bf20b5fb1a0c89bd0f5e7", "unsloth/gemma-2-2b": "25319945f7fd83b8b903e12081777b7eef2ba993"}, "gemma2_plt": {"mwhanna/gemma-scope-transcoders": "3412e19be8f72d47f8683cb92028a46513222b2b", "unsloth/gemma-2-2b": "25319945f7fd83b8b903e12081777b7eef2ba993"}},
+ "libs": {"torch": "2.9.1+cpu", "circuit-tracer": "0.5.5", "transformer-lens": "3.9.0", "transformers": "5.27.1", "numpy": "2.5.5"}}
+```
