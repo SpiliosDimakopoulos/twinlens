@@ -61,7 +61,6 @@ def arms_of(where="on50", more=False):
 
 ARMS = arms_of()
 FLAT = dict.fromkeys(ARMS, 0.2) | {("random", "abs"): 0.8}
-# all circuits the full analysis needs
 EVERY = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
 EVERY |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
 
@@ -666,7 +665,6 @@ SHARD, OTHER = TEST[::12], TEST[1::12]
 def folder(monkeypatch, tmp_path):
     """A finished test run of shard 0 of 12, in a D11 that approves just that shard."""
     run = settings(split="test", per_family=100, dict="gemma2_plt", more_draws=8, more_at="on50")
-    run |= {"revisions": {}, "libs": {}}
     (tmp_path / "run_0of12.json").write_text(json.dumps(run))
     block = {"revisions": {"gemma2_plt": {}}, "libs": {}, "shards": {"gemma2_plt": 1}}
     block["settings"] = {k: run[k] for k in (*cs.SETTINGS, "per_family")}

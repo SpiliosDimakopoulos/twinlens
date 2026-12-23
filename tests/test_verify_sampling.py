@@ -20,6 +20,7 @@ def population(n=600, seed=1):
 
 def test_split_is_even_capped_and_exact():
     assert _split(10, [3, 100, 100]) == [3, 4, 3]
+    assert _split(3, [1, 1, 1]) == [1, 1, 1]
     assert _split(0, [5, 5]) == [0, 0]
     assert _split(9, [0, 5, 5]) == [0, 5, 4]
 

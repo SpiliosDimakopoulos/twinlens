@@ -116,7 +116,7 @@ def endpoints(model, p, d, chunk: int) -> tuple[pd.DataFrame, Gates]:
     n, k = len(d["every"]), d["n_on"]
     donor = Gates(model, d["tokens"], d["every"], d["corrupt"])
     clean, zero = donor.with_base(d["clean"]), donor.with_base(torch.zeros(n))
-    one, none, only_on = torch.ones(1, n), torch.zeros(1, n), torch.ones(1, n)
+    one, all_off, only_on = torch.ones(1, n), torch.zeros(1, n), torch.ones(1, n)
     only_on[:, :k] = 0
     states, logits = [], []
 
@@ -140,8 +140,8 @@ def endpoints(model, p, d, chunk: int) -> tuple[pd.DataFrame, Gates]:
     add("clean", run(donor, one))
     add("corrupt_run", run(donor, one, d["start"]))
     add("noise_clean_active", run(donor, only_on))  # the sweep's present resample endpoint
-    add("noise_all", run(donor, none))
-    add("denoise_all", run(clean, none, d["start"]))
+    add("noise_all", run(donor, all_off))
+    add("denoise_all", run(clean, all_off, d["start"]))
     add("zero_clean_active", run(zero, only_on))
     add("mlp_noise", mlps(d["corrupt_out"]))  # clean embeddings, every MLP output corrupted
     add("mlp_denoise", mlps(d["clean_out"], d["start"]))  # the reverse: ceiling for features
