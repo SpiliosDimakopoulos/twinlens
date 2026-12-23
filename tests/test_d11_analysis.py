@@ -457,8 +457,12 @@ def test_matching_is_the_two_ends_swapped(capsys):
     out = report(raw, capsys)
     assert "opposite" in line(out, "matched end, keep") and "no diff" in line(out, "matching")
     raw = moved(raw, ("exact_clean", "signed"), lambda f, k: 0.2 if k == "keep" else 0.0)
-    row = line(report(raw, capsys), "matching")
+    out = report(raw, capsys)
+    row = line(out, "matching ")
     assert "matters" in row and abs(float(row.split()[1]) - 0.1) < 0.02
+    for k, want in (("keep", 0.2), ("remove", 0.0)):  # each half with its own interval
+        mean, lo, hi = map(float, line(out, f"matching, {k}").split()[2:5])
+        assert abs(mean - want) < 0.02 and lo <= mean <= hi
 
 
 def test_views_change_one_thing_at_a_time():

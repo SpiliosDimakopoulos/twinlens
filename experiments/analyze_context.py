@@ -553,14 +553,10 @@ def report_d11(
     donor = c.drop_duplicates("pid").set_index(["pid", "family"]).donor.loc[d.index]
     print("\nprompts that share a donor resampled together, no verdicts; donors per family")
     print(donor.groupby("family").agg(donors="nunique", most=lambda x: x.value_counts().max()))
-    extra = d.assign(
-        **{
-            f"matched end - both ends, {k}": (
-                loss[MATCHED[k]][k] - loss["exact_ends", "signed"][k]
-            ).mean(axis=1)
-            for k in KINDS
-        }
-    )
+    extra = d.assign(**{f"matching, {k}": kinds[k]["matching"] for k in KINDS})
+    for k in KINDS:
+        gain = loss[MATCHED[k]][k] - loss["exact_ends", "signed"][k]
+        extra[f"matched end - both ends, {k}"] = gain.mean(axis=1)
     for name, cluster in (("donors", donor), ("prompts", own(d))):
         print(f"{name}\n{intervals(extra, cluster, boot).round(3).to_string()}")
     print(f"\nparts of each contrast, prompts resampled\n{split.round(3).to_string()}")
