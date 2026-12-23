@@ -67,7 +67,7 @@ def run_of(raw, *more):
 
 
 def report(raw, capsys, where="on50", final=False, run=None, more=False):
-    ac.report_d11(raw, run_of(raw) if run is None else run, "resample", where, 300, final, more)
+    ac.report_d11(raw, run_of(raw) if run is None else run, "resample", where, 500, final, more)
     return capsys.readouterr().out
 
 
@@ -298,12 +298,12 @@ def test_graph_and_more_draws_are_secondary_contrasts(capsys):
     arms = arms_of(more=True)
     level = FLAT | {("graph_total", "signed"): 0.1, ("exact_on50x8", "signed"): 0.3}
     out = report(circuits(arms, level), capsys, more=True)
-    assert "Holm over 6 secondary" in out
+    assert "Holm over 8 secondary" in out
     assert line(out, "graph").split()[-2:-1] == ["matters"]  # above 0: the graph is better
     assert float(line(out, "graph").split()[1]) == pytest.approx(0.1)
     assert line(out, "more draws").split()[-2] == "opposite"  # 8 draws lose more than the ends
     short = report(circuits(arms, level), capsys)  # the zero baseline and the first pilot
-    assert "Holm over 5 secondary" in short and "more draws" not in short
+    assert "Holm over 7 secondary" in short and "more draws" not in short
     assert "more draws" not in ac.contrasts(None, True) and len(ac.contrasts(None, True)) == 6
     gone = circuits(ARMS, FLAT)
     with pytest.raises(SystemExit, match="no prompt left"):  # promised and not there
@@ -317,7 +317,7 @@ def test_unsigned_graph_is_beside_the_contrasts_and_not_in_holm(capsys):
     raw = circuits(arms, FLAT | {("graph_influence", "abs"): 0.05})
     raw = raw[~((raw.pid == "ioi-20") & (raw.score == "graph_influence"))]
     out = report(raw, capsys)
-    assert "included: 30" in out and "Holm over 5" in out
+    assert "included: 30" in out and "Holm over 7" in out
     row = out.split("not tested")[1].splitlines()[2].split()
     assert [float(v) for v in row[-4:]] == pytest.approx([29, 0.15, 0.15, 0.15])
 
@@ -379,9 +379,89 @@ def test_diagnostics_read_planted_sets():
         ac.coverage(s, sample.assign(exact=np.nan), sizes)
 
 
+def moved(raw, arm, by):
+    """``raw`` with the loss of ``arm`` changed by ``by(family, kind)`` and a little noise."""
+    raw, rng = raw.copy(), np.random.default_rng(1)
+    noise = dict(zip(sorted(set(raw.pid)), rng.normal(0, 0.02, raw.pid.nunique()), strict=True))
+    for i in raw.index[(raw.score == arm[0]) & (raw.sign == arm[1])]:
+        f, kind, pid = raw.loc[i, ["family", "kind", "pid"]]
+        raw.loc[i, "m"] += 2 * (by(f, kind) + noise[pid]) * (-1 if kind == "keep" else 1)
+    return raw
+
+
+@pytest.mark.parametrize(
+    ("by", "word"),
+    [
+        (lambda f, kind: 0.1 if kind == "keep" else -0.1, ac.AVERAGE),
+        (lambda f, kind: {"ioi": 0.12, "factual": -0.12}.get(f, 0), ac.AVERAGE),
+        (lambda f, kind: {"ioi": 0.1, "factual": -0.04, "sva": -0.04}[f], ac.AVERAGE),
+        (lambda f, kind: 0.0, "no difference worth having"),
+        (lambda f, kind: 0.1, "opposite"),
+    ],
+    ids=["halves cancel", "families cancel", "one family", "honest null", "a difference stays"],
+)
+def test_a_null_whose_parts_differ_is_only_an_average(capsys, by, word):
+    level = dict.fromkeys(ARMS, 0.4) | {("random", "abs"): 0.9}
+    out = report(moved(circuits(ARMS, level), ("exact_on50", "signed"), by), capsys)
+    assert word in line(out, "context ")
+    template = out.split("templates (robustness) resampled")[1].splitlines()
+    assert word in next(x for x in template if x.startswith("context "))
+    assert ac.AVERAGE not in line(out, "sign")  # another contrast is judged on its own parts
+
+
+def test_context_on_each_half_is_tested(capsys):
+    level = dict.fromkeys(ARMS, 0.4) | {("random", "abs"): 0.9}
+    half = moved(
+        circuits(ARMS, level),
+        ("exact_on50", "signed"),
+        lambda f, kind: -0.1 if kind == "keep" else 0.1,
+    )
+    out = report(half, capsys)
+    assert "matters" in line(out, "context, keep")
+    assert "opposite" in line(out, "context, remove")
+    split = out.split("parts of each contrast")[1].split("by family")[0]
+    assert split.count("keep") == split.count("context, keep") + 7  # its own row, families only
+    # every remove loss at the cap: lost for the remove contrast, half for the whole, none for keep
+    raw = circuits(ARMS, level)
+    raw.loc[(raw.kind == "remove") & raw.score.isin(["exact_ends", "exact_on50"]), "m"] = 9
+    out = report(raw, capsys)
+    lost = [float(line(out, f"context{x}").split()[-1]) for x in (" ", ", keep", ", remove")]
+    assert lost == [0.5, 0, 1] and ac.WITHHELD in line(out, "context, remove")
+
+
+def test_parts_are_corrected_and_need_the_margin():
+    fams = np.repeat(["ioi", "sva", "factual"], 20)
+    ix = pd.MultiIndex.from_arrays([[f"{f}-{i}" for i, f in enumerate(fams)], fams])
+    x = pd.DataFrame({"c": np.random.default_rng(0).normal(0, 0.01, 60)}, ix)
+    x = x.rename_axis(["pid", "family"])
+    small = x + 0.03  # far from 0, but under the margin
+    r = ac.parts(small, {"keep": small}, 500)
+    assert (r.p_holm < 0.05).all() and not r.differs.any()
+    assert list(r.loc["c"].index) == ["ioi", "sva", "factual", "keep"]
+    assert np.isclose(r.p_holm.min(), 4 * 2 / 501)  # Holm over the four parts
+    big = (x + 0.2).drop([k for k in x.index if k[1] == "sva" and k[0] != "sva-20"])
+    r = ac.parts(big.drop([k for k in big.index if k[1] == "ioi"]), {}, 500).loc["c"]
+    assert list(r.differs) == [False, False, True]  # no ioi, one sva: not tested, but counted
+    assert np.isclose(r.p_holm["factual"], 3 * 2 / 501)
+
+
+def test_an_insensitive_loss_is_said_before_a_part_that_differs():
+    r = pd.DataFrame({"verdict": ["no difference worth having", "matters"]}, ["a", "b"])
+    flag = pd.DataFrame(
+        {"differs": [True, False, True]},
+        pd.MultiIndex.from_tuples(
+            [("a", "ioi"), ("a", "sva"), ("b", "ioi")], names=["contrast", "part"]
+        ),
+    )
+    assert list(ac.average_only(r, flag).verdict) == [ac.AVERAGE, "matters"]
+    deaf = ac.withhold(r, pd.Series({"a": 0.6, "b": 0.6}), "matters")
+    assert list(ac.average_only(deaf, flag).verdict) == [ac.WITHHELD, "matters"]
+
+
 def test_unreadable_context_gets_no_verdict(capsys):
     out = report(circuits(ARMS, FLAT), capsys, where=None)
     assert "UNREADABLE" in out and "under other losses" not in out
+    assert "context, keep" not in out and "Holm over 5" in out
     assert not any(x.startswith("context ") and "one end" not in x for x in out.splitlines())
     assert "no difference worth having" in line(out, "sign")
 
@@ -545,7 +625,7 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     capsys.readouterr()
     ac.main()
     out = capsys.readouterr().out
-    assert "Holm over 6" in out  # and a test run without the eight draws never gets five
+    assert "Holm over 8" in out  # and a test run without the eight draws never gets five
     (tmp_path / "run_0of12.json").write_text(json.dumps(run | {"more_draws": None}))
     with pytest.raises(SystemExit, match="not the run D11 approves"):
         ac.main()
@@ -616,9 +696,9 @@ def test_whole_analysis_with_more_draws(monkeypatch, tmp_path, capsys):
         return capsys.readouterr().out
 
     out = main("--where", "on50")
-    assert "Holm over 6" in out and "ends, on50x8" in out and "included: 3" in out
+    assert "Holm over 8" in out and "ends, on50x8" in out and "included: 3" in out
     out = main("--where", "on50", "--baseline", "zero")
-    assert "Holm over 5" in out and "ends, on50x8" not in out and "included: 3" in out
+    assert "Holm over 7" in out and "ends, on50x8" not in out and "included: 3" in out
     for args, new in ((("--where", "on10"), {}), (("--where", "on50"), {"more_draws": 4})):
         with pytest.raises(SystemExit, match="not 8 at"):
             main(*args, **new)

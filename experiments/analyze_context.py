@@ -34,6 +34,8 @@ CONTROL = "random"  # D11's positive control
 SHARDS = 12  # D11: a full run is cut in 12; the json names how many of them a dictionary runs
 MORE = 8  # D11: draws of the larger interior score, the first two are those of ``exact_on<P>``
 WITHHELD = "no verdict: insensitive loss"
+AVERAGE = "equal on average only, not in every part"
+KINDS = ("keep", "remove")
 Arm = tuple[str, str]  # (score, sign)
 
 
@@ -160,6 +162,15 @@ def verdict(mean: float, p_zero: float, p_same: float) -> str:
     return "undecided"
 
 
+def tail(hits: np.ndarray) -> np.ndarray:
+    return (hits.sum(0) + 1) / (len(hits) + 1)
+
+
+def p_zero(b: np.ndarray) -> np.ndarray:
+    """Two-sided bootstrap p against 0 of each column of the resampled means ``b``."""
+    return np.minimum(2 * np.minimum(tail(b <= 0), tail(b >= 0)), 1)
+
+
 def decide(
     d: pd.DataFrame, cluster: pd.Series, n: int = 10_000, alone: tuple[str, ...] = ()
 ) -> pd.DataFrame:
@@ -170,14 +181,10 @@ def decide(
     ``alone``, for each of the two apart. The intervals are not corrected. ``general``: all three
     families are there with the sign of the pooled mean (only meant for a difference)."""
     b = boot_means(d, cluster, n)
-
-    def tail(hits):
-        return (hits.sum(0) + 1) / (n + 1)
-
     out = pd.DataFrame({"mean": d.mean(), "sd": d.std(), "prompts": len(d)})
     for name, level in (("95", 2.5), ("90", 5)):
         out[f"lo{name}"], out[f"hi{name}"] = np.percentile(b, [level, 100 - level], axis=0)
-    out["p_zero"] = np.minimum(2 * np.minimum(tail(b <= 0), tail(b >= 0)), 1)
+    out["p_zero"] = p_zero(b)
     out["p_same"] = np.maximum(tail(b <= -MARGIN), tail(b >= MARGIN))
     family = ~out.index.isin(alone)
     for p in ("p_zero", "p_same"):
@@ -193,6 +200,36 @@ def withhold(r: pd.DataFrame, both_lost: pd.Series, control: str) -> pd.DataFram
     raw losses are >= 1 in over half of the contrast's paired cells."""
     deaf = (r.verdict == verdict(0, 1, 0)) & ((both_lost[r.index] > 0.5) | (control != "matters"))
     return r.assign(both_lost=both_lost, verdict=r.verdict.mask(deaf, WITHHELD))
+
+
+def parts(d: pd.DataFrame, kinds: dict[str, pd.DataFrame], n: int) -> pd.DataFrame:
+    """Each contrast (column of ``d``) in its parts: the families, and keep / remove where ``kinds``
+    has them. ``p_holm``: against 0, Holm over the parts of that contrast. ``differs``: that p is
+    below ALPHA and the mean of the part is at least MARGIN in size. A family with fewer than two
+    prompts cannot be tested: it stays among the parts with p = 1."""
+    size = d.groupby("family").size().reindex(FAMILIES, fill_value=0)
+    fam, rows = boot_families(d, own(d), n), []
+    fam = {f: fam[f] if size[f] > 1 else np.zeros((n, d.shape[1])) for f in FAMILIES}
+    half = {k: boot_means(x, own(x), n) for k, x in kinds.items()}
+    for j, name in enumerate(d):
+        of = d[name].groupby("family").mean().reindex(FAMILIES)
+        found = [(f, of[f], b[:, j]) for f, b in fam.items()]
+        for k, x in kinds.items():
+            if name in x:
+                found.append((k, x[name].mean(), half[k][:, list(x).index(name)]))
+        p = holm(p_zero(np.column_stack([b for *_, b in found])))
+        rows += [
+            {"contrast": name, "part": part, "mean": mean, "p_holm": q}
+            for (part, mean, _), q in zip(found, p, strict=True)
+        ]
+    out = pd.DataFrame(rows).set_index(["contrast", "part"])
+    return out.assign(differs=(out.p_holm < ALPHA) & (out["mean"].abs() >= MARGIN))
+
+
+def average_only(r: pd.DataFrame, by_part: pd.DataFrame) -> pd.DataFrame:
+    """A null with a part that is not null is one of the average: never called an equivalence."""
+    differs = by_part.differs.groupby(level="contrast").any()[r.index]
+    return r.assign(verdict=r.verdict.mask((r.verdict == verdict(0, 1, 0)) & differs, AVERAGE))
 
 
 def by_family(d: pd.DataFrame, cluster: pd.Series, n: int) -> pd.DataFrame:
@@ -356,13 +393,25 @@ def report_d11(
 
     d = differences(level, todo)
     both = pd.Series({k: (lost[x] & lost[y]).to_numpy().mean() for k, (x, y) in todo.items()})
+    loss = wide(c, arms)
+    kinds = {
+        k: differences(per_arm(loss.xs(k, axis=1, level="kind", drop_level=False)), todo)
+        for k in KINDS
+    }
+    if where:  # the primary contrast on each half of the loss, two more secondary contrasts
+        x, y = todo["context"]
+        for k in KINDS:
+            d[f"context, {k}"] = kinds[k]["context"]
+            both[f"context, {k}"] = (lost[x][k] & lost[y][k]).to_numpy().mean()
     alone = ("context", CONTROL)
-    print(f"\nHolm over {len(set(todo) - set(alone))} secondary contrasts")
+    print(f"\nHolm over {len(set(d) - set(alone))} secondary contrasts")
+    split = parts(d, kinds, boot)
     template = pd.Series(d.index.get_level_values("pid").map(sources()), d.index)
     ok = decide(d, own(d), boot, alone).verdict[CONTROL]  # sensitivity is judged on prompts
     for name, cluster in (("prompts", own(d)), ("templates (robustness)", template)):
-        r = withhold(decide(d, cluster, boot, alone), both, ok)
+        r = average_only(withhold(decide(d, cluster, boot, alone), both, ok), split)
         print(f"\n{name} resampled\n{r.round(3).to_string()}")
+    print(f"\nparts of each contrast, prompts resampled\n{split.round(3).to_string()}")
     print(f"\nby family, prompts resampled\n{by_family(d, own(d), boot).round(3).to_string()}")
     sizes = template.groupby("family").agg(
         templates="nunique", largest=lambda x: x.value_counts().max()
