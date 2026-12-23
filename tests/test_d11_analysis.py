@@ -51,7 +51,8 @@ def circuits(arms, level, n=30, **ends):
         for kind in ("keep", "remove")
         for k in (5, 10, 20, 30)
     ]
-    return pd.DataFrame(rows)
+    other = {"full_dld": 2.0, "none_dld": 0.0, "full_kl": 0.0}
+    return pd.DataFrame(rows).assign(dld=lambda c: c.m, kl=lambda c: 2 - c.m, **other)
 
 
 def arms_of(where="on50", more=False):
@@ -299,12 +300,12 @@ def test_graph_and_more_draws_are_secondary_contrasts(capsys):
     arms = arms_of(more=True)
     level = FLAT | {("graph_total", "signed"): 0.1, ("exact_on50x8", "signed"): 0.3}
     out = report(circuits(arms, level), capsys, more=True)
-    assert "Holm over 9 secondary" in out
+    assert "Holm over 10 secondary" in out
     assert line(out, "graph").split()[-2:-1] == ["matters"]  # above 0: the graph is better
     assert float(line(out, "graph").split()[1]) == pytest.approx(0.1)
     assert line(out, "more draws").split()[-2] == "opposite"  # 8 draws lose more than the ends
     short = report(circuits(arms, level), capsys)  # the zero baseline and the first pilot
-    assert "Holm over 8 secondary" in short and "more draws" not in short
+    assert "Holm over 9 secondary" in short and "more draws" not in short
     assert "more draws" not in ac.contrasts(None, True) and len(ac.contrasts(None, True)) == 6
     gone = circuits(ARMS, FLAT)
     with pytest.raises(SystemExit, match="no prompt left"):  # promised and not there
@@ -318,7 +319,7 @@ def test_unsigned_graph_is_beside_the_contrasts_and_not_in_holm(capsys):
     raw = circuits(arms, FLAT | {("graph_influence", "abs"): 0.05})
     raw = raw[~((raw.pid == "ioi-20") & (raw.score == "graph_influence"))]
     out = report(raw, capsys)
-    assert "included: 30" in out and "Holm over 8" in out
+    assert "included: 30" in out and "Holm over 9" in out
     row = out.split("not tested")[1].splitlines()[2].split()
     assert [float(v) for v in row[-4:]] == pytest.approx([29, 0.15, 0.15, 0.15])
 
@@ -436,13 +437,47 @@ def test_matched_end_takes_each_half_from_its_own_end(capsys):
     raw = moved(raw, ("exact_restore", "signed"), lambda f, k: -0.2 if k == "keep" else 0.5)
     raw = moved(raw, ("exact_clean", "signed"), lambda f, k: -0.1 if k == "remove" else 0.5)
     out = report(raw, capsys)
-    row = line(out, "matched end")
-    assert "opposite" in row and abs(float(row.split()[2]) + 0.15) < 0.02
-    split = out.split("parts of each contrast")[1].split("matched end")[1].splitlines()
-    assert abs(float(split[3].split()[1]) + 0.2) < 0.02  # keep
-    assert abs(float(split[4].split()[1]) + 0.1) < 0.02  # remove
+    for k, want in (("keep", -0.2), ("remove", -0.1)):
+        row = line(out, f"matched end, {k}")
+        assert "opposite" in row and abs(float(row.split()[3]) - want) < 0.02
     gone = raw[~((raw.score == "exact_restore") & (raw.pid == "ioi-20"))]
     assert "missing circuit: 1 ['ioi-20']" in report(gone, capsys)
+
+
+def test_views_change_one_thing_at_a_time():
+    level = dict.fromkeys(ARMS, 0.4) | {("exact_ends", "signed"): 0.5}
+    c = circuits(ARMS, level)
+    c = c.assign(none_kl=2.0)
+    c.loc[(c.k == 5) & (c.score == "exact_ends"), "m"] = 1.0
+    c.loc[c.score == "exact_ends", "dld"] = c.m  # half a gap: loss .5
+    c.loc[c.pid == "ioi-20", ["none_kl"]] = 0.05  # no gap in KL on one prompt
+    out = ac.views(ac.losses(c), "on50", 50)
+    row, name = {}, ""
+    for x in out.splitlines()[1:]:
+        name = x[:9].strip() or name
+        if "context" in x:
+            row[name] = [float(v) for v in x.split("context")[1].split()]
+    assert row["as in D11"][:2] == [30, 0.1] and row["kl"][0] == 29
+    assert row["dld"][1] == row["kl"][1] == row["K = 5"][1] == 0.1
+    assert "on90" not in row  # no circuits of that density here
+
+
+def test_failed_prompts_are_read_from_d11b():
+    text = '## D11. x\n```json\n{"failed": {"clt": {"a": "no"}}}\n```\n'
+    w = pd.Series({"a": "ioi", "b": "sva"})
+    assert ac.failures(text, "clt", w) == {}
+    text += '## D11b. y\n```json\n{"failed": {"clt": {"b": "out of memory, 3 tries"}}}\n```\n'
+    assert ac.failures(text, "clt", w) == {"b": "out of memory, 3 tries"}
+    assert ac.failures(text, "plt", w) == {}
+    with pytest.raises(SystemExit, match="not in this run"):
+        ac.failures(text, "clt", w[:1])
+
+
+def test_a_note_after_the_lock_does_not_touch_d11():
+    import context_sweep as cs
+
+    d11 = "## D11. x\ntext\n"
+    assert cs.d11_section(d11 + "\n## D11b. later\nmore\n") == cs.d11_section(d11)
 
 
 def test_parts_are_corrected_and_need_the_margin():
@@ -616,6 +651,8 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     monkeypatch.setattr(cs, "d11_config", lambda text: block)
     monkeypatch.setattr(cs, "d11_section", lambda text: text)
     monkeypatch.setattr(sys, "argv", ["x", str(tmp_path)])
+    failed = {}
+    monkeypatch.setattr(ac, "failures", lambda *a: failed)
     level = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
     level |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
     level["exact_on50x8", "signed"] = 0.2
@@ -641,16 +678,39 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     capsys.readouterr()
     ac.main()
     out = capsys.readouterr().out
-    assert "Holm over 9" in out  # and a test run without the eight draws never gets five
+    assert "Holm over 10" in out  # and a test run without the eight draws never gets five
     (tmp_path / "run_0of12.json").write_text(json.dumps(run | {"more_draws": None}))
     with pytest.raises(SystemExit, match="not the run D11 approves"):
         ac.main()
     (tmp_path / "run_0of12.json").write_text(json.dumps(run))
     assert "8 of 93 prompts" in out and "included: 8" in out and "missing output" not in out
+    failed[ps[12]["pid"]] = "x"
+    with pytest.raises(SystemExit, match="that have output"):
+        ac.main()
+    failed.clear()
     for f in tmp_path.glob(f"{ps[12]['pid']}_*"):
         f.unlink()
-    with pytest.raises(SystemExit, match="not finished"):
+    capsys.readouterr()
+    with pytest.raises(SystemExit, match="not finished: 1"):
         ac.main()
+    assert "loss" not in capsys.readouterr().out  # no look at a part of the run
+    failed[ps[12]["pid"]] = "x"
+    ac.main()
+    assert "failed, see D11b: 1" in capsys.readouterr().out
+    monkeypatch.setattr(ac, "MAX_FAILED", 0)
+    with pytest.raises(SystemExit, match="no verdict for this dictionary"):
+        ac.main()
+    failed.clear()
+    sha = {"D11": "a", "experiments/context_sweep.py": "b", "experiments/analyze_context.py": "c"}
+    at = {"d11": {"sha256": sha}}
+    monkeypatch.setattr(cs, "check_frozen", lambda: {"sha256": sha | {"D11": "changed"}})
+    with pytest.raises(SystemExit, match="another D11"):
+        ac.approved(run | at, pd.Series(dtype=object))
+    monkeypatch.setattr(
+        cs, "check_frozen", lambda: {"sha256": sha | {"experiments/analyze_context.py": "new"}}
+    )
+    ac.approved(run | at, pd.Series({p["pid"]: p["family"] for p in ps}))
+    assert "analysis file changed" in capsys.readouterr().out
 
 
 def test_whole_analysis_on_a_dev_folder(monkeypatch, tmp_path, capsys):
@@ -712,9 +772,9 @@ def test_whole_analysis_with_more_draws(monkeypatch, tmp_path, capsys):
         return capsys.readouterr().out
 
     out = main("--where", "on50")
-    assert "Holm over 9" in out and "ends, on50x8" in out and "included: 3" in out
+    assert "Holm over 10" in out and "ends, on50x8" in out and "included: 3" in out
     out = main("--where", "on50", "--baseline", "zero")
-    assert "Holm over 8" in out and "ends, on50x8" not in out and "included: 3" in out
+    assert "Holm over 9" in out and "ends, on50x8" not in out and "included: 3" in out
     for args, new in ((("--where", "on10"), {}), (("--where", "on50"), {"more_draws": 4})):
         with pytest.raises(SystemExit, match="not 8 at"):
             main(*args, **new)

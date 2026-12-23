@@ -33,6 +33,7 @@ FAMILIES = ["ioi", "sva", "factual"]
 CONTROL = "random"  # D11's positive control
 SHARDS = 12  # D11: a full run is cut in 12; the json names how many of them a dictionary runs
 MORE = 8  # D11: draws of the larger interior score, the first two are those of ``exact_on<P>``
+MAX_FAILED = 5  # D11: more prompts that cannot be run than this = no verdict
 WITHHELD = "no verdict: insensitive loss"
 AVERAGE = "equal on average only, not in every part"
 KINDS = ("keep", "remove")
@@ -273,6 +274,26 @@ def pick_density(s: pd.DataFrame, baseline: str, least: float = 0.5) -> str | No
     return best if agree[best] >= least else None
 
 
+def lock(run: dict) -> dict[str, str]:
+    """Hashes of D11 and of the sweep code that ``run`` was started under (none on the dev split);
+    not of the analysis, which decides no result file."""
+    from context_sweep import ANALYSIS
+
+    sha = (run.get("d11") or {}).get("sha256", {})
+    return {k: v for k, v in sha.items() if k not in ANALYSIS}
+
+
+def failures(text: str, name: str, wanted: pd.Series) -> dict[str, str]:
+    """Prompts of dictionary ``name`` that could not be run (pid -> reason): the json block of the
+    section D11b of DECISIONS.md, where what happens after the lock is written."""
+    part = re.search(r"^## D11b\..*?(?=^## |\Z)", text.replace("\r\n", "\n"), re.S | re.M)
+    block = part and re.search(r"^```json\n(.*?)^```", part.group(0), re.S | re.M)
+    out = json.loads(block.group(1)).get("failed", {}).get(name, {}) if block else {}
+    if odd := sorted(set(out) - set(wanted.index)):
+        raise SystemExit(f"D11b lists prompts that are not in this run: {odd}")
+    return out
+
+
 def manifest(folder: Path) -> tuple[dict, pd.Series]:
     """Settings of the run and every prompt it should have (pid -> family), from its settings and
     not from the folder's name or the files it left."""
@@ -281,7 +302,7 @@ def manifest(folder: Path) -> tuple[dict, pd.Series]:
     runs = [json.loads(f.read_text("utf-8")) for f in sorted(folder.glob("run_*.json"))]
     same = ("dict", "split", "per_family", *SETTINGS, "revisions", "libs")
     # .get: the pilot that chose P is older than the settings of the ``MORE`` draws
-    if len({json.dumps([r.get(k) for k in same], sort_keys=True) for r in runs}) != 1:
+    if len({json.dumps([[r.get(k) for k in same], lock(r)], sort_keys=True) for r in runs}) != 1:
         raise SystemExit(f"{folder}: its run_*.json files are not of one run and environment")
     ps = prompts(runs[0]["split"], runs[0]["per_family"])
     return runs[0], pd.Series({p["pid"]: p["family"] for p in ps})
@@ -292,7 +313,11 @@ def approved(run: dict, wanted: pd.Series) -> tuple[dict, pd.Series]:
     Refuses unless D11 and the code are the frozen ones and ``run`` is the run D11 approves."""
     from context_sweep import check_config, check_frozen, d11_config, d11_section
 
-    check_frozen()
+    now = check_frozen()
+    if lock(run) != lock({"d11": now}):
+        raise SystemExit("the run was made under another D11 or other sweep code than the stamp's")
+    if (run.get("d11") or {}).get("sha256") != now.get("sha256"):
+        print("NOTE: the analysis file changed after the run was started; D11b must say why")
     config = d11_config(d11_section((ROOT / "DECISIONS.md").read_text("utf-8")))
     check_config(argparse.Namespace(**run), config)
     for what, want in (("revisions", config["revisions"][run["dict"]]), ("libs", config["libs"])):
@@ -353,6 +378,46 @@ def sensitivity(c: pd.DataFrame, pair: dict, arms: list[Arm], n: int) -> pd.Data
     return pd.DataFrame(rows).T
 
 
+def views(c: pd.DataFrame, where: str, n: int) -> str:
+    """The primary contrast and the matched end on D11's prompts with one thing changed: the
+    measure (logit difference to the donor's answer, KL to the clean run), K, or the density."""
+
+    def loss_of(value: str, least: float) -> pd.Series:
+        full, none = c[f"full_{value}"], c[f"none_{value}"]
+        end = np.where(c.kind == "keep", full, none)
+        gap = (full - none).abs()
+        return ((c[value] - end).abs() / gap).clip(upper=1).where(gap >= least)
+
+    ks = sorted(set(c.k))
+    todo = {"as in D11": ("m", MIN_GAP, MAIN_KS, where)}
+    todo |= {v: (v, least, MAIN_KS, where) for v, least in (("dld", MIN_GAP), ("kl", 0.1))}
+    todo |= {f"K = {k}": ("m", MIN_GAP, (k,), where) for k in ks}
+    todo |= {w: ("m", MIN_GAP, MAIN_KS, w) for w in ("on10", "on50", "on90") if w != where}
+    ix, rows = ["score", "sign", "kind", "k"], {}
+    for name, (value, least, sizes, at) in todo.items():
+        inner, ends_ = (f"exact_{at}", "signed"), ("exact_ends", "signed")
+        need = [
+            (*a, kind, k)
+            for kind in KINDS
+            for a in dict.fromkeys((inner, ends_, MATCHED[kind]))
+            for k in sizes
+        ]
+        t = c.assign(x=loss_of(value, least)).pivot(index=["pid", "family"], columns=ix, values="x")
+        if any(x not in t for x in need):
+            continue
+        t = t[need].dropna()
+        if t.empty:
+            continue
+        part = {(a, k): t[a][k].mean(axis=1) for *a_, k, _ in need for a in [tuple(a_)]}
+        d = pd.DataFrame({f"matched end, {k}": part[MATCHED[k], k] - part[inner, k] for k in KINDS})
+        d.insert(0, "context", sum(part[ends_, k] - part[inner, k] for k in KINDS) / 2)
+        b = boot_means(d, own(d), n)
+        for j, x in enumerate(d):
+            lo, hi = np.percentile(b[:, j], [2.5, 97.5])
+            rows[name, x] = {"prompts": len(d), "mean": d[x].mean(), "lo95": lo, "hi95": hi}
+    return pd.DataFrame(rows).T.round(3).to_string()
+
+
 def own(d: pd.DataFrame) -> pd.Series:
     """Each prompt its own cluster."""
     return pd.Series(d.index.get_level_values("pid"), d.index)
@@ -366,6 +431,7 @@ def report_d11(
     boot: int,
     final: bool,
     more: bool = False,
+    failed: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     """D11's contrasts on one baseline; returns the circuits of the included prompts. ``run``: every
     prompt it should have; ``final`` (the test split) stops when one has no output; ``more``: the
@@ -376,6 +442,7 @@ def report_d11(
     if where:
         arms += [x for x in MATCHED.values() if x not in arms]
     why = status(raw, run, arms)
+    why[(why == "missing output") & why.index.isin(failed)] = "failed, see D11b"
     print(f"\nD11, {baseline}, context {where or 'UNREADABLE: no primary verdict'}")
     for word, g in why.groupby(why):
         print(f"{word}: {len(g)}" + ("" if word == "included" else f" {sorted(g.index)}"))
@@ -407,11 +474,9 @@ def report_d11(
         for k in KINDS:
             d[f"context, {k}"] = kinds[k]["context"]
             both[f"context, {k}"] = (lost[x][k] & lost[y][k]).to_numpy().mean()
-            kinds[k]["matched end"] = (loss[MATCHED[k]][k] - loss[y][k]).mean(axis=1)
-        d["matched end"] = (kinds["keep"]["matched end"] + kinds["remove"]["matched end"]) / 2
-        both["matched end"] = np.mean(
-            [(lost[MATCHED[k]][k] & lost[y][k]).to_numpy().mean() for k in KINDS]
-        )
+        for k in KINDS:
+            d[f"matched end, {k}"] = (loss[MATCHED[k]][k] - loss[y][k]).mean(axis=1)
+            both[f"matched end, {k}"] = (lost[MATCHED[k]][k] & lost[y][k]).to_numpy().mean()
     alone = ("context", CONTROL)
     print(f"\nHolm over {len(set(d) - set(alone))} secondary contrasts")
     split = parts(d, kinds, boot)
@@ -429,8 +494,10 @@ def report_d11(
     if where:
         pair = {"context": todo["context"]}
         print(
-            f"\ncontext under other losses\n{sensitivity(c, pair, arms, boot).round(3).to_string()}"
+            "\ncontext under other losses, no verdicts\n"
+            f"{sensitivity(c, pair, arms, boot).round(3).to_string()}"
         )
+        print(f"\nother measures, K and densities, no verdicts\n{views(c, where, boot)}")
     pair = {"graph, unsigned": (("atp_clean", "signed"), ("graph_influence", "abs"))}
     two = [*pair["graph, unsigned"]]
     t = c[c.score.isin([s for s, _ in two])]
@@ -628,10 +695,12 @@ def main() -> None:
     a = ap.parse_args()
     run, wanted = manifest(a.folder)
     fixed = {"primary": "resample", "where": a.where, "boot": a.boot or 10_000}
+    failed = {}
     if final := run["split"] == "test":
         if a.where or a.boot:
             ap.error("on the test split --where and --boot come from D11")
         fixed, wanted = approved(run, wanted)
+        failed = failures((ROOT / "DECISIONS.md").read_text("utf-8"), run["dict"], wanted)
     baseline = a.baseline or fixed["primary"]
     pd.set_option("display.width", 200, "display.max_columns", 40, "display.max_rows", 200)
     raw, s = read(a.folder, "circuits"), read(a.folder, "scores")
@@ -640,6 +709,15 @@ def main() -> None:
         pd.MultiIndex.from_frame(s[["pid", "baseline"]])
     )
     raw = raw[scored | ~raw.pid.isin(wanted.index)]
+    if final:  # before any loss is printed: no look at a part of the test run
+        there = set(raw.pid[raw.baseline == baseline])
+        if both := sorted(there & set(failed)):
+            raise SystemExit(f"D11b calls prompts failed that have output: {both}")
+        if left := sorted(set(wanted.index) - there - set(failed)):
+            raise SystemExit(f"the run is not finished: {len(left)} prompts missing, {left[:5]}")
+        if len(failed) > MAX_FAILED:
+            raise SystemExit(f"{len(failed)} prompts failed: no verdict for this dictionary")
+        print("failed, see D11b:", failed or "none")
     c = losses(raw)
     kept = s.merge(c[["pid", "baseline"]].drop_duplicates(), on=["pid", "baseline"])
     one = raw.drop_duplicates(KEY)
@@ -686,7 +764,7 @@ def main() -> None:
             got = f"{run.get('more_draws')} draws at {run.get('more_at')}"
             raise SystemExit(f"{got}, not {MORE} at {where}")
         check_more(kept, where)
-    included = report_d11(raw, wanted, baseline, where, fixed["boot"], final, more)
+    included = report_d11(raw, wanted, baseline, where, fixed["boot"], final, more, tuple(failed))
     report_choices(included, s, read(a.folder, "sample"), where, more)
     if not final:
         d10 = RESULTS / ("raw_d10_clt" if "clt" in a.folder.name else "raw_d10_plt")
