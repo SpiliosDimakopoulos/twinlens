@@ -300,12 +300,12 @@ def test_graph_and_more_draws_are_secondary_contrasts(capsys):
     arms = arms_of(more=True)
     level = FLAT | {("graph_total", "signed"): 0.1, ("exact_on50x8", "signed"): 0.3}
     out = report(circuits(arms, level), capsys, more=True)
-    assert "Holm over 10 secondary" in out
+    assert "Holm over 11 secondary" in out
     assert line(out, "graph").split()[-2:-1] == ["matters"]  # above 0: the graph is better
     assert float(line(out, "graph").split()[1]) == pytest.approx(0.1)
     assert line(out, "more draws").split()[-2] == "opposite"  # 8 draws lose more than the ends
     short = report(circuits(arms, level), capsys)  # the zero baseline and the first pilot
-    assert "Holm over 9 secondary" in short and "more draws" not in short
+    assert "Holm over 10 secondary" in short and "more draws" not in short
     assert "more draws" not in ac.contrasts(None, True) and len(ac.contrasts(None, True)) == 6
     gone = circuits(ARMS, FLAT)
     with pytest.raises(SystemExit, match="no prompt left"):  # promised and not there
@@ -319,7 +319,7 @@ def test_unsigned_graph_is_beside_the_contrasts_and_not_in_holm(capsys):
     raw = circuits(arms, FLAT | {("graph_influence", "abs"): 0.05})
     raw = raw[~((raw.pid == "ioi-20") & (raw.score == "graph_influence"))]
     out = report(raw, capsys)
-    assert "included: 30" in out and "Holm over 9" in out
+    assert "included: 30" in out and "Holm over 10" in out
     row = out.split("not tested")[1].splitlines()[2].split()
     assert [float(v) for v in row[-4:]] == pytest.approx([29, 0.15, 0.15, 0.15])
 
@@ -422,7 +422,7 @@ def test_context_on_each_half_is_tested(capsys):
     assert "matters" in line(out, "context, keep")
     assert "opposite" in line(out, "context, remove")
     split = out.split("parts of each contrast")[1].split("by family")[0]
-    assert split.count("keep") == split.count("context, keep") + 7 + 1  # its own row, families only
+    assert split.count("keep") == split.count("context, keep") + 8 + 1  # its own row, families only
     # every remove loss at the cap: lost for the remove contrast, half for the whole, none for keep
     raw = circuits(ARMS, level)
     raw.loc[(raw.kind == "remove") & raw.score.isin(["exact_ends", "exact_on50"]), "m"] = 9
@@ -444,22 +444,41 @@ def test_matched_end_takes_each_half_from_its_own_end(capsys):
     assert "missing circuit: 1 ['ioi-20']" in report(gone, capsys)
 
 
+def every_k(c):
+    """``c`` at every size the sweep stores."""
+    more = [c[c.k == 30].assign(k=k) for k in ac.KS if k not in set(c.k)]
+    return pd.concat([c, *more], ignore_index=True)
+
+
+def test_matching_is_the_two_ends_swapped(capsys):
+    """Ends that are equally good on both uses: no matching, though both beat the interior."""
+    level = dict.fromkeys(ARMS, 0.2) | {("exact_on50", "signed"): 0.4, ("random", "abs"): 0.9}
+    raw = circuits(ARMS, level)
+    out = report(raw, capsys)
+    assert "opposite" in line(out, "matched end, keep") and "no diff" in line(out, "matching")
+    raw = moved(raw, ("exact_clean", "signed"), lambda f, k: 0.2 if k == "keep" else 0.0)
+    row = line(report(raw, capsys), "matching")
+    assert "matters" in row and abs(float(row.split()[1]) - 0.1) < 0.02
+
+
 def test_views_change_one_thing_at_a_time():
     level = dict.fromkeys(ARMS, 0.4) | {("exact_ends", "signed"): 0.5}
-    c = circuits(ARMS, level)
-    c = c.assign(none_kl=2.0)
+    c = every_k(circuits(ARMS, level).assign(none_kl=2.0))
     c.loc[(c.k == 5) & (c.score == "exact_ends"), "m"] = 1.0
-    c.loc[c.score == "exact_ends", "dld"] = c.m  # half a gap: loss .5
-    c.loc[c.pid == "ioi-20", ["none_kl"]] = 0.05  # no gap in KL on one prompt
+    c.loc[c.pid == "ioi-20", "none_kl"] = 0.05  # no gap in KL on one prompt
+    c.loc[c.pid == "sva-20", ["full_dld", "none_dld"]] = [0.0, 2.0]  # reversed for dld
+    other = c.score == "exact_ends"
+    c.loc[other, "dld"] = np.where(c.kind[other] == "keep", 1.6, 0.4)  # loss .2, below .4
     out = ac.views(ac.losses(c), "on50", 50)
-    row, name = {}, ""
+    row = {}
     for x in out.splitlines()[1:]:
-        name = x[:9].strip() or name
         if "context" in x:
+            name = x.split("context")[0].strip()
             row[name] = [float(v) for v in x.split("context")[1].split()]
-    assert row["as in D11"][:2] == [30, 0.1] and row["kl"][0] == 29
-    assert row["dld"][1] == row["kl"][1] == row["K = 5"][1] == 0.1
-    assert "on90" not in row  # no circuits of that density here
+    assert row["as in D11"][0] == row["kl"][0] == 0.1 and row["dld"][0] == -0.2
+    assert [row[k][3] for k in ("as in D11", "kl", "dld", "m, prompts of dld")] == [30, 29, 29, 29]
+    assert "measure flag, dld: YES" in out and "measure flag, kl: no" in out
+    assert "on90: NOT AVAILABLE" in out and set(row) >= {f"K = {k}" for k in ac.KS}
 
 
 def test_failed_prompts_are_read_from_d11b():
@@ -512,7 +531,7 @@ def test_an_insensitive_loss_is_said_before_a_part_that_differs():
 def test_unreadable_context_gets_no_verdict(capsys):
     out = report(circuits(ARMS, FLAT), capsys, where=None)
     assert "UNREADABLE" in out and "under other losses" not in out
-    assert "context, keep" not in out and "Holm over 5" in out
+    assert "context, keep" not in out and "Holm over 6" in out
     assert not any(x.startswith("context ") and "one end" not in x for x in out.splitlines())
     assert "no difference worth having" in line(out, "sign")
 
@@ -658,19 +677,27 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     level["exact_on50x8", "signed"] = 0.2
     one = circuits(list(level), level, 3).assign(n_cand=90, n_background=1, n_pool=40, t_x=0.0)
 
+    one = every_k(one.assign(n_cand=30))
+    one = one[one.k <= 40]  # a pool of 40 has no larger circuits
+    one = pd.concat([one, one.assign(baseline="zero")])
+
     def land(p):
         c = one[one.family == p["family"]].assign(pid=p["pid"])
         c.to_parquet(tmp_path / f"{p['pid']}_circuits.parquet")
         land_scores(tmp_path, p["pid"], **with_more())
+        for kind in ("scores", "sample"):
+            f = tmp_path / f"{p['pid']}_{kind}.parquet"
+            d = pd.read_parquet(f)
+            pd.concat([d.assign(baseline=b) for b in ("resample", "zero")]).to_parquet(f)
 
     ps = cs.prompts("test", 100)
     for p in ps[1::12] + ps[::12]:
         land(p)
-    with pytest.raises(SystemExit, match="not in this run"):
+    with pytest.raises(SystemExit, match="not of it"):
         ac.main()
     for p in ps[1::12]:  # also when only its circuits are there
         (tmp_path / f"{p['pid']}_scores.parquet").unlink()
-    with pytest.raises(SystemExit, match="not in this run"):
+    with pytest.raises(SystemExit, match="not of it"):
         ac.main()
     for p in ps[1::12]:
         for f in tmp_path.glob(f"{p['pid']}_*"):
@@ -678,7 +705,7 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     capsys.readouterr()
     ac.main()
     out = capsys.readouterr().out
-    assert "Holm over 10" in out  # and a test run without the eight draws never gets five
+    assert "Holm over 11" in out  # and a test run without the eight draws never gets five
     (tmp_path / "run_0of12.json").write_text(json.dumps(run | {"more_draws": None}))
     with pytest.raises(SystemExit, match="not the run D11 approves"):
         ac.main()
@@ -688,10 +715,22 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     with pytest.raises(SystemExit, match="that have output"):
         ac.main()
     failed.clear()
+    f = tmp_path / f"{ps[12]['pid']}_circuits.parquet"
+    whole = pd.read_parquet(f)
+    whole[whole.baseline != "zero"].to_parquet(f)  # the other baseline is not whole
+    capsys.readouterr()
+    with pytest.raises(SystemExit, match="not finished: 1"):
+        ac.main()
+    whole.iloc[1:].to_parquet(f)
+    with pytest.raises(SystemExit, match="damaged"):
+        ac.main()
+    assert "loss" not in capsys.readouterr().out
+    whole.to_parquet(f)
+    failed.clear()
     for f in tmp_path.glob(f"{ps[12]['pid']}_*"):
         f.unlink()
     capsys.readouterr()
-    with pytest.raises(SystemExit, match="not finished: 1"):
+    with pytest.raises(SystemExit, match="not finished: 2"):
         ac.main()
     assert "loss" not in capsys.readouterr().out  # no look at a part of the run
     failed[ps[12]["pid"]] = "x"
@@ -772,9 +811,9 @@ def test_whole_analysis_with_more_draws(monkeypatch, tmp_path, capsys):
         return capsys.readouterr().out
 
     out = main("--where", "on50")
-    assert "Holm over 10" in out and "ends, on50x8" in out and "included: 3" in out
+    assert "Holm over 11" in out and "ends, on50x8" in out and "included: 3" in out
     out = main("--where", "on50", "--baseline", "zero")
-    assert "Holm over 9" in out and "ends, on50x8" not in out and "included: 3" in out
+    assert "Holm over 10" in out and "ends, on50x8" not in out and "included: 3" in out
     for args, new in ((("--where", "on10"), {}), (("--where", "on50"), {"more_draws": 4})):
         with pytest.raises(SystemExit, match="not 8 at"):
             main(*args, **new)

@@ -28,6 +28,7 @@ from scipy.stats import spearmanr
 MIN_GAP = 0.5
 KEY = ["pid", "family", "baseline"]
 MAIN_KS = (10, 20, 30)  # D11: up to ``nominate``
+KS = (3, 5, 10, 20, 30, 50, 100)  # every size the sweep stores
 MARGIN, ALPHA = 0.05, 0.05
 FAMILIES = ["ioi", "sva", "factual"]
 CONTROL = "random"  # D11's positive control
@@ -35,7 +36,8 @@ SHARDS = 12  # D11: a full run is cut in 12; the json names how many of them a d
 MORE = 8  # D11: draws of the larger interior score, the first two are those of ``exact_on<P>``
 MAX_FAILED = 5  # D11: more prompts that cannot be run than this = no verdict
 WITHHELD = "no verdict: insensitive loss"
-AVERAGE = "equal on average only, not in every part"
+AVERAGE = "equal when pooled, a part is flagged"
+MIN_PART = 8  # D11: a family with fewer prompts can raise no flag
 KINDS = ("keep", "remove")
 # D11's matched end: each half of the loss with the end whose background it is measured in
 MATCHED = {"keep": ("exact_restore", "signed"), "remove": ("exact_clean", "signed")}
@@ -208,11 +210,12 @@ def withhold(r: pd.DataFrame, both_lost: pd.Series, control: str) -> pd.DataFram
 def parts(d: pd.DataFrame, kinds: dict[str, pd.DataFrame], n: int) -> pd.DataFrame:
     """Each contrast (column of ``d``) in its parts: the families, and keep / remove where ``kinds``
     has them. ``p_holm``: against 0, Holm over the parts of that contrast. ``differs``: that p is
-    below ALPHA and the mean of the part is at least MARGIN in size. A family with fewer than two
-    prompts cannot be tested: it stays among the parts with p = 1."""
+    below ALPHA and the mean of the part is at least MARGIN in size. A family with fewer than
+    ``MIN_PART`` prompts cannot raise a flag (two prompts of one sign would give the smallest p
+    there is): it stays among the parts with p = 1."""
     size = d.groupby("family").size().reindex(FAMILIES, fill_value=0)
     fam, rows = boot_families(d, own(d), n), []
-    fam = {f: fam[f] if size[f] > 1 else np.zeros((n, d.shape[1])) for f in FAMILIES}
+    fam = {f: fam[f] if size[f] >= MIN_PART else np.zeros((n, d.shape[1])) for f in FAMILIES}
     half = {k: boot_means(x, own(x), n) for k, x in kinds.items()}
     for j, name in enumerate(d):
         of = d[name].groupby("family").mean().reindex(FAMILIES)
@@ -230,7 +233,8 @@ def parts(d: pd.DataFrame, kinds: dict[str, pd.DataFrame], n: int) -> pd.DataFra
 
 
 def average_only(r: pd.DataFrame, by_part: pd.DataFrame) -> pd.DataFrame:
-    """A null with a part that is not null is one of the average: never called an equivalence."""
+    """An equivalence with a flagged part gets a weaker word. The flag is a caution, no finding: it
+    shows neither that the part differs from the others nor that it is not equivalent."""
     differs = by_part.differs.groupby(level="contrast").any()[r.index]
     return r.assign(verdict=r.verdict.mask((r.verdict == verdict(0, 1, 0)) & differs, AVERAGE))
 
@@ -305,7 +309,42 @@ def manifest(folder: Path) -> tuple[dict, pd.Series]:
     if len({json.dumps([[r.get(k) for k in same], lock(r)], sort_keys=True) for r in runs}) != 1:
         raise SystemExit(f"{folder}: its run_*.json files are not of one run and environment")
     ps = prompts(runs[0]["split"], runs[0]["per_family"])
+    if len({json.dumps((r.get("d11") or {}).get("sha256"), sort_keys=True) for r in runs}) != 1:
+        runs[0]["mixed"] = True  # the analysis file changed between shards: said by ``approved``
     return runs[0], pd.Series({p["pid"]: p["family"] for p in ps})
+
+
+def complete(raw, s, sample, wanted, failed, n_sample: int) -> None:
+    """Refuse a run that is not whole, before anything about its results is printed: every prompt
+    in both baselines and all three files, each file with the rows its own counts promise."""
+    want = {(p, b) for p in wanted.index if p not in failed for b in ("resample", "zero")}
+    first = raw.drop_duplicates(["pid", "baseline"]).set_index(["pid", "baseline"])
+    for name, d in (("circuits", raw), ("scores", s), ("sample", sample)):
+        there = set(zip(d.pid, d.baseline, strict=True))
+        if odd := sorted({p for p, _ in there} & set(failed)):
+            raise SystemExit(f"D11b calls prompts failed that have output: {odd}")
+        if there != want:
+            left, odd = sorted(want - there), sorted(there - want)
+            raise SystemExit(
+                f"{name}: not finished: {len(left)} missing {left[:5]}, not of it {odd}"
+            )
+        key = ["score", "sign", "k", "kind"] if name == "circuits" else ["layer", "pos", "feature"]
+        if d.duplicated(["pid", "baseline", *key]).any():
+            raise SystemExit(f"{name}: rows are there twice")
+        size = d.groupby(["pid", "baseline"]).size()
+        if name == "scores":
+            right = first.n_pool
+        elif name == "sample":
+            right = first.n_cand.clip(upper=n_sample)
+        else:  # every score of the baseline, kept and removed, at every K its pool can fill
+            arms = d[["baseline", "score", "sign"]].drop_duplicates().baseline.value_counts()
+            right = first.n_pool.map(lambda n: 2 * sum(k <= n for k in KS))
+            right = right * right.index.get_level_values("baseline").map(arms)
+        if bad := sorted(size.index[size != right.loc[size.index]]):
+            raise SystemExit(f"{name}: damaged, wrong number of rows: {bad[:5]}")
+    info = [x for x in raw if x.startswith(("full_", "none_", "reach_", "n_"))] + ["donor"]
+    if (raw.groupby(["pid", "baseline"])[info].nunique(dropna=False) > 1).any(axis=None):
+        raise SystemExit("circuits: one prompt with two sets of endpoints")
 
 
 def approved(run: dict, wanted: pd.Series) -> tuple[dict, pd.Series]:
@@ -316,7 +355,7 @@ def approved(run: dict, wanted: pd.Series) -> tuple[dict, pd.Series]:
     now = check_frozen()
     if lock(run) != lock({"d11": now}):
         raise SystemExit("the run was made under another D11 or other sweep code than the stamp's")
-    if (run.get("d11") or {}).get("sha256") != now.get("sha256"):
+    if run.get("mixed") or (run.get("d11") or {}).get("sha256") != now.get("sha256"):
         print("NOTE: the analysis file changed after the run was started; D11b must say why")
     config = d11_config(d11_section((ROOT / "DECISIONS.md").read_text("utf-8")))
     check_config(argparse.Namespace(**run), config)
@@ -352,8 +391,9 @@ def endpoints(c: pd.DataFrame) -> pd.DataFrame:
 
 
 def sensitivity(c: pd.DataFrame, pair: dict, arms: list[Arm], n: int) -> pd.DataFrame:
-    """The first contrast under other losses; ``reach`` measures keep against the best the ranked
-    candidates can do, on prompts where that is at least MIN_GAP away from the empty circuit."""
+    """The first contrast under other losses; ``reach`` measures keep against the circuit of all
+    ranked candidates (no bound: a smaller circuit can do better), on prompts where that is at
+    least MIN_GAP away from the empty circuit."""
     loss, raw = wide(c, arms), wide(c, arms, "raw")
     far = c[(c.reach_m - c.none_m).abs() >= MIN_GAP]
     near = ((far.m - far.reach_m).abs() / (far.reach_m - far.none_m).abs()).clip(upper=1)
@@ -379,43 +419,58 @@ def sensitivity(c: pd.DataFrame, pair: dict, arms: list[Arm], n: int) -> pd.Data
 
 
 def views(c: pd.DataFrame, where: str, n: int) -> str:
-    """The primary contrast and the matched end on D11's prompts with one thing changed: the
-    measure (logit difference to the contrast token, KL to the clean run), K, or the density."""
+    """The primary contrast, the matched end and matching on D11's prompts with one thing changed:
+    the measure (logit difference to the contrast token, KL to the clean run), K, or the density.
+    A measure needs a gap in its own right direction, so each comes with m on the same prompts;
+    ``measure flag``: C under it has the other sign than m there and an interval without 0."""
+    c = c.assign(gap_m=c.full_m - c.none_m, gap_dld=c.full_dld - c.none_dld)
+    c = c.assign(gap_kl=c.none_kl - c.full_kl)
+    inner, both = (f"exact_{where}", "signed"), ("exact_ends", "signed")
 
-    def loss_of(value: str, least: float) -> pd.Series:
-        full, none = c[f"full_{value}"], c[f"none_{value}"]
-        end = np.where(c.kind == "keep", full, none)
-        gap = (full - none).abs()
-        return ((c[value] - end).abs() / gap).clip(upper=1).where(gap >= least)
-
-    ks = sorted(set(c.k))
-    todo = {"as in D11": ("m", MIN_GAP, MAIN_KS, where)}
-    todo |= {v: (v, least, MAIN_KS, where) for v, least in (("dld", MIN_GAP), ("kl", 0.1))}
-    todo |= {f"K = {k}": ("m", MIN_GAP, (k,), where) for k in ks}
-    todo |= {w: ("m", MIN_GAP, MAIN_KS, w) for w in ("on10", "on50", "on90") if w != where}
-    ix, rows = ["score", "sign", "kind", "k"], {}
-    for name, (value, least, sizes, at) in todo.items():
-        inner, ends_ = (f"exact_{at}", "signed"), ("exact_ends", "signed")
-        need = [
-            (*a, kind, k)
-            for kind in KINDS
-            for a in dict.fromkeys((inner, ends_, MATCHED[kind]))
-            for k in sizes
-        ]
-        t = c.assign(x=loss_of(value, least)).pivot(index=["pid", "family"], columns=ix, values="x")
-        if any(x not in t for x in need):
-            continue
+    def table(value: str, sizes: tuple[int, ...], inner: Arm, pids=None) -> pd.DataFrame | None:
+        x = (c[value] - c[f"full_{value}"].where(c.kind == "keep", c[f"none_{value}"])).abs()
+        d = c.assign(x=(x / c[f"gap_{value}"]).clip(upper=1))
+        d = d[d[f"gap_{value}"] >= (0.1 if value == "kl" else MIN_GAP)]
+        if pids is not None:
+            d = d[d.pid.isin(pids)]
+        ix = ["score", "sign", "kind", "k"]
+        t = d.pivot(index=["pid", "family"], columns=ix, values="x")
+        arms = dict.fromkeys((inner, both, *MATCHED.values()))
+        need = [(*a, kind, k) for a in arms for kind in KINDS for k in sizes]
+        if t.empty or any(q not in t for q in need):
+            return None
         t = t[need].dropna()
-        if t.empty:
-            continue
-        part = {(a, k): t[a][k].mean(axis=1) for *a_, k, _ in need for a in [tuple(a_)]}
-        d = pd.DataFrame({f"matched end, {k}": part[MATCHED[k], k] - part[inner, k] for k in KINDS})
-        d.insert(0, "context", sum(part[ends_, k] - part[inner, k] for k in KINDS) / 2)
-        b = boot_means(d, own(d), n)
-        for j, x in enumerate(d):
-            lo, hi = np.percentile(b[:, j], [2.5, 97.5])
-            rows[name, x] = {"prompts": len(d), "mean": d[x].mean(), "lo95": lo, "hi95": hi}
-    return pd.DataFrame(rows).T.round(3).to_string()
+        of = {(a, kind): t[a][kind].mean(axis=1) for a in arms for kind in KINDS}
+        out = {"context": sum(of[both, q] - of[inner, q] for q in KINDS) / 2}
+        out |= {f"matched end, {q}": of[MATCHED[q], q] - of[inner, q] for q in KINDS}
+        swap = [
+            of[MATCHED[o], q] - of[MATCHED[q], q] for q, o in zip(KINDS, KINDS[::-1], strict=True)
+        ]
+        return pd.DataFrame(out | {"matching": sum(swap) / 2}) if len(t) else None
+
+    todo = {"as in D11": table("m", MAIN_KS, inner)}
+    for value in ("dld", "kl"):
+        todo[value] = d = table(value, MAIN_KS, inner)
+        pids = [] if d is None else d.index.get_level_values("pid")
+        todo[f"m, prompts of {value}"] = table("m", MAIN_KS, inner, pids)
+    todo |= {f"K = {k}": table("m", (k,), inner) for k in KS}
+    for w in ("on10", "on50", "on90"):
+        if w != where:
+            todo[w] = table("m", MAIN_KS, (f"exact_{w}", "signed"))
+    rows = {k: intervals(d, own(d), n) for k, d in todo.items() if d is not None}
+    out = pd.concat({k: x.assign(prompts=len(todo[k])) for k, x in rows.items()}).round(3)
+    lines = [out.to_string()] + [f"{k}: NOT AVAILABLE" for k, d in todo.items() if d is None]
+    for value in ("dld", "kl"):
+        if value in rows:
+            x, m = rows[value].loc["context"], rows[f"m, prompts of {value}"].loc["context"]
+            flag = x["mean"] * m["mean"] < 0 and x.lo95 * x.hi95 > 0
+            lines.append(f"measure flag, {value}: {'YES' if flag else 'no'}")
+    return "\n".join(lines)
+
+
+def intervals(d: pd.DataFrame, cluster: pd.Series, n: int) -> pd.DataFrame:
+    lo, hi = np.percentile(boot_means(d, cluster, n), [2.5, 97.5], axis=0)
+    return pd.DataFrame({"mean": d.mean(), "lo95": lo, "hi95": hi})
 
 
 def own(d: pd.DataFrame) -> pd.Series:
@@ -439,8 +494,7 @@ def report_d11(
     raw = raw[raw.baseline == baseline]
     todo = contrasts(where, more)
     arms = list(dict.fromkeys(x for pair in todo.values() for x in pair))
-    if where:
-        arms += [x for x in MATCHED.values() if x not in arms]
+    arms += [x for x in MATCHED.values() if x not in arms]
     why = status(raw, run, arms)
     why[(why == "missing output") & why.index.isin(failed)] = "failed, see D11b"
     print(f"\nD11, {baseline}, context {where or 'UNREADABLE: no primary verdict'}")
@@ -477,6 +531,17 @@ def report_d11(
         for k in KINDS:
             d[f"matched end, {k}"] = (loss[MATCHED[k]][k] - loss[y][k]).mean(axis=1)
             both[f"matched end, {k}"] = (lost[MATCHED[k]][k] & lost[y][k]).to_numpy().mean()
+    # does the end that fits the use beat the other end, whatever the interior does
+    swap = {
+        k: loss[MATCHED[o]][k] - loss[MATCHED[k]][k]
+        for k, o in zip(KINDS, KINDS[::-1], strict=True)
+    }
+    for k in KINDS:
+        kinds[k]["matching"] = swap[k].mean(axis=1)
+    d["matching"] = sum(kinds[k]["matching"] for k in KINDS) / 2
+    both["matching"] = np.mean(
+        [(lost[MATCHED["keep"]][k] & lost[MATCHED["remove"]][k]).to_numpy().mean() for k in KINDS]
+    )
     alone = ("context", CONTROL)
     print(f"\nHolm over {len(set(d) - set(alone))} secondary contrasts")
     split = parts(d, kinds, boot)
@@ -485,6 +550,19 @@ def report_d11(
     for name, cluster in (("prompts", own(d)), ("templates (robustness)", template)):
         r = average_only(withhold(decide(d, cluster, boot, alone), both, ok), split)
         print(f"\n{name} resampled\n{r.round(3).to_string()}")
+    donor = c.drop_duplicates("pid").set_index(["pid", "family"]).donor.loc[d.index]
+    print("\nprompts that share a donor resampled together, no verdicts; donors per family")
+    print(donor.groupby("family").agg(donors="nunique", most=lambda x: x.value_counts().max()))
+    extra = d.assign(
+        **{
+            f"matched end - both ends, {k}": (
+                loss[MATCHED[k]][k] - loss["exact_ends", "signed"][k]
+            ).mean(axis=1)
+            for k in KINDS
+        }
+    )
+    for name, cluster in (("donors", donor), ("prompts", own(d))):
+        print(f"{name}\n{intervals(extra, cluster, boot).round(3).to_string()}")
     print(f"\nparts of each contrast, prompts resampled\n{split.round(3).to_string()}")
     print(f"\nby family, prompts resampled\n{by_family(d, own(d), boot).round(3).to_string()}")
     sizes = template.groupby("family").agg(
@@ -704,20 +782,18 @@ def main() -> None:
     baseline = a.baseline or fixed["primary"]
     pd.set_option("display.width", 200, "display.max_columns", 40, "display.max_rows", 200)
     raw, s = read(a.folder, "circuits"), read(a.folder, "scores")
+    if final:  # before any loss is printed: no look at a part of the test run
+        complete(raw, s, read(a.folder, "sample"), wanted, failed, run["sample"])
+        if len(failed) > MAX_FAILED:
+            raise SystemExit(f"{len(failed)} prompts failed: no verdict for this dictionary")
+        if fixed["where"] and run.get("more_draws"):
+            check_more(s, fixed["where"])
+        print("failed, see D11b:", failed or "none")
     # without its scores a prompt counts as missing output; one of another run stays, to be refused
     scored = pd.MultiIndex.from_frame(raw[["pid", "baseline"]]).isin(
         pd.MultiIndex.from_frame(s[["pid", "baseline"]])
     )
     raw = raw[scored | ~raw.pid.isin(wanted.index)]
-    if final:  # before any loss is printed: no look at a part of the test run
-        there = set(raw.pid[raw.baseline == baseline])
-        if both := sorted(there & set(failed)):
-            raise SystemExit(f"D11b calls prompts failed that have output: {both}")
-        if left := sorted(set(wanted.index) - there - set(failed)):
-            raise SystemExit(f"the run is not finished: {len(left)} prompts missing, {left[:5]}")
-        if len(failed) > MAX_FAILED:
-            raise SystemExit(f"{len(failed)} prompts failed: no verdict for this dictionary")
-        print("failed, see D11b:", failed or "none")
     c = losses(raw)
     kept = s.merge(c[["pid", "baseline"]].drop_duplicates(), on=["pid", "baseline"])
     one = raw.drop_duplicates(KEY)
