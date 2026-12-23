@@ -3,25 +3,24 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("circuit_tracer")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
 import analyze_context as ac  # noqa: E402
+import context_sweep as cs  # noqa: E402
 
 
 def frame(values, fams=("ioi", "sva", "factual")):
-    values = (
-        pd.DataFrame(values).to_numpy() if not isinstance(values, dict) else pd.DataFrame(values)
-    )
+    d = pd.DataFrame(values)
     ix = pd.MultiIndex.from_tuples(
-        [(f"{fams[i % len(fams)]}-{i:02d}", fams[i % len(fams)]) for i in range(len(values))],
+        [(f"{fams[i % len(fams)]}-{i:02d}", fams[i % len(fams)]) for i in range(len(d))],
         names=["pid", "family"],
     )
-    return pd.DataFrame(values).set_axis(ix)
+    return d.set_axis(ix)
 
 
 own = ac.own
@@ -62,6 +61,9 @@ def arms_of(where="on50", more=False):
 
 ARMS = arms_of()
 FLAT = dict.fromkeys(ARMS, 0.2) | {("random", "abs"): 0.8}
+# all circuits the full analysis needs
+EVERY = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
+EVERY |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
 
 
 def run_of(raw, *more):
@@ -269,7 +271,10 @@ def with_more(at="on50", **cols):
 def test_density_rule():
     x, flat = np.arange(12.0), np.zeros(12)
     some = np.r_[x[:6], x[:5:-1]]
-    pick = lambda **c: ac.pick_density(density_scores(**c), "resample")  # noqa: E731
+
+    def pick(**c):
+        return ac.pick_density(density_scores(**c), "resample")
+
     assert pick() == "on50"
     assert pick(on50_1=-x) == "on10"  # a tie goes to on10
     assert pick(on50_1=-x, on10_1=some) == "on90"
@@ -497,8 +502,6 @@ def test_failed_prompts_are_read_from_d11b():
 
 
 def test_a_note_after_the_lock_does_not_touch_d11():
-    import context_sweep as cs
-
     d11 = "## D11. x\ntext\n"
     assert cs.d11_section(d11 + "\n## D11b. later\nmore\n") == cs.d11_section(d11)
 
@@ -594,8 +597,6 @@ def test_constant_draws_lower_the_ceiling():
 
 
 def settings(**new):
-    import context_sweep as cs
-
     run = {"dict": "gemma2_clt", "split": "dev", "per_family": 2, "revisions": {}, "libs": {}}
     return dict.fromkeys(cs.SETTINGS) | run | new
 
@@ -616,8 +617,6 @@ def test_manifest_comes_from_the_settings(tmp_path):
 
 
 def test_test_split_analysis_is_gated_by_the_split_not_the_name(monkeypatch, tmp_path):
-    import context_sweep as cs
-
     def main(*args):
         monkeypatch.setattr(sys, "argv", ["x", str(tmp_path), *args])
         with pytest.raises(SystemExit) as e:
@@ -659,109 +658,110 @@ def test_test_split_analysis_is_gated_by_the_split_not_the_name(monkeypatch, tmp
             ac.approved(run, every)
 
 
-def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys):
-    """main() on a test folder with m = 1 of 12: complete without the other shards; a missing prompt
-    of shard 0 or one of another shard stops it."""
-    import context_sweep as cs
+TEST = cs.prompts("test", 100)
+SHARD, OTHER = TEST[::12], TEST[1::12]
 
-    env = {"revisions": {}, "libs": {}}
+
+@pytest.fixture
+def folder(monkeypatch, tmp_path):
+    """A finished test run of shard 0 of 12, in a D11 that approves just that shard."""
     run = settings(split="test", per_family=100, dict="gemma2_plt", more_draws=8, more_at="on50")
+    run |= {"revisions": {}, "libs": {}}
     (tmp_path / "run_0of12.json").write_text(json.dumps(run))
-    block = env | {"revisions": {"gemma2_plt": {}}, "shards": {"gemma2_plt": 1}}
+    block = {"revisions": {"gemma2_plt": {}}, "libs": {}, "shards": {"gemma2_plt": 1}}
     block["settings"] = {k: run[k] for k in (*cs.SETTINGS, "per_family")}
     block["analysis"] = {"primary": "resample", "where": "on50", "boot": 200}
     monkeypatch.setattr(cs, "check_frozen", dict)
     monkeypatch.setattr(cs, "d11_config", lambda text: block)
     monkeypatch.setattr(cs, "d11_section", lambda text: text)
+    monkeypatch.setattr(ac, "failures", lambda *a: {})
     monkeypatch.setattr(sys, "argv", ["x", str(tmp_path)])
-    failed = {}
-    monkeypatch.setattr(ac, "failures", lambda *a: failed)
-    level = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
-    level |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
-    level["exact_on50x8", "signed"] = 0.2
-    one = circuits(list(level), level, 3).assign(n_cand=90, n_background=1, n_pool=40, t_x=0.0)
-
-    one = every_k(one.assign(n_cand=30))
-    one = one[one.k <= 40]  # a pool of 40 has no larger circuits
-    one = pd.concat([one, one.assign(baseline="zero")])
+    level = EVERY | {("exact_on50x8", "signed"): 0.2}
+    c = circuits(list(level), level, 3).assign(n_cand=30, n_background=1, n_pool=40, t_x=0.0)
+    c = every_k(c)
+    c = c[c.k <= 40]  # a pool of 40 has no larger circuits
+    c = pd.concat([c, c.assign(baseline="zero")])
 
     def land(p):
-        c = one[one.family == p["family"]].assign(pid=p["pid"])
-        c.to_parquet(tmp_path / f"{p['pid']}_circuits.parquet")
+        mine = c[c.family == p["family"]].assign(pid=p["pid"])
+        mine.to_parquet(tmp_path / f"{p['pid']}_circuits.parquet")
         land_scores(tmp_path, p["pid"], **with_more())
         for kind in ("scores", "sample"):
             f = tmp_path / f"{p['pid']}_{kind}.parquet"
             d = pd.read_parquet(f)
             pd.concat([d.assign(baseline=b) for b in ("resample", "zero")]).to_parquet(f)
 
-    ps = cs.prompts("test", 100)
-    for p in ps[1::12] + ps[::12]:
+    for p in SHARD:
         land(p)
-    with pytest.raises(SystemExit, match="not of it"):
-        ac.main()
-    for p in ps[1::12]:  # also when only its circuits are there
-        (tmp_path / f"{p['pid']}_scores.parquet").unlink()
-    with pytest.raises(SystemExit, match="not of it"):
-        ac.main()
-    for p in ps[1::12]:
-        for f in tmp_path.glob(f"{p['pid']}_*"):
-            f.unlink()
+    return SimpleNamespace(path=tmp_path, run=run, land=land)
+
+
+def refused(why, capsys):
+    """main() stops for this reason and has printed no loss."""
     capsys.readouterr()
-    ac.main()
-    out = capsys.readouterr().out
-    assert "Holm over 11" in out  # and a test run without the eight draws never gets five
-    (tmp_path / "run_0of12.json").write_text(json.dumps(run | {"more_draws": None}))
-    with pytest.raises(SystemExit, match="not the run D11 approves"):
-        ac.main()
-    (tmp_path / "run_0of12.json").write_text(json.dumps(run))
-    assert "8 of 93 prompts" in out and "included: 8" in out and "missing output" not in out
-    failed[ps[12]["pid"]] = "x"
-    with pytest.raises(SystemExit, match="that have output"):
-        ac.main()
-    failed.clear()
-    f = tmp_path / f"{ps[12]['pid']}_circuits.parquet"
-    whole = pd.read_parquet(f)
-    whole[whole.baseline != "zero"].to_parquet(f)  # the other baseline is not whole
-    capsys.readouterr()
-    with pytest.raises(SystemExit, match="not finished: 1"):
-        ac.main()
-    whole.iloc[1:].to_parquet(f)
-    with pytest.raises(SystemExit, match="damaged"):
+    with pytest.raises(SystemExit, match=why):
         ac.main()
     assert "loss" not in capsys.readouterr().out
-    whole.to_parquet(f)
-    failed.clear()
-    for f in tmp_path.glob(f"{ps[12]['pid']}_*"):
+
+
+def test_approved_shards_are_a_whole_run(folder, capsys):
+    ac.main()
+    out = capsys.readouterr().out
+    assert "8 of 93 prompts" in out and "included: 8" in out and "missing output" not in out
+    assert "Holm over 11" in out
+
+
+def test_other_settings_or_shards_are_refused(folder, capsys):
+    folder.land(OTHER[0])
+    refused("not of it", capsys)
+    (folder.path / f"{OTHER[0]['pid']}_scores.parquet").unlink()
+    refused("not of it", capsys)  # its circuits alone are enough
+    for f in folder.path.glob(f"{OTHER[0]['pid']}_*"):
         f.unlink()
-    capsys.readouterr()
-    with pytest.raises(SystemExit, match="not finished: 2"):
-        ac.main()
-    assert "loss" not in capsys.readouterr().out  # no look at a part of the run
-    failed[ps[12]["pid"]] = "x"
+    (folder.path / "run_0of12.json").write_text(json.dumps(folder.run | {"more_draws": None}))
+    refused("not the run D11 approves", capsys)
+
+
+def test_unfinished_or_damaged_prompts_are_refused(folder, capsys):
+    f = folder.path / f"{SHARD[1]['pid']}_circuits.parquet"
+    whole = pd.read_parquet(f)
+    whole[whole.baseline != "zero"].to_parquet(f)
+    refused("not finished: 1", capsys)
+    whole.iloc[1:].to_parquet(f)
+    refused("damaged", capsys)
+    for f in folder.path.glob(f"{SHARD[1]['pid']}_*"):
+        f.unlink()
+    refused("not finished: 2", capsys)
+
+
+def test_failed_prompts_must_be_listed_and_few(folder, monkeypatch, capsys):
+    monkeypatch.setattr(ac, "failures", lambda *a: {SHARD[1]["pid"]: "x"})
+    refused("that have output", capsys)
+    for f in folder.path.glob(f"{SHARD[1]['pid']}_*"):
+        f.unlink()
     ac.main()
     assert "failed, see D11b: 1" in capsys.readouterr().out
     monkeypatch.setattr(ac, "MAX_FAILED", 0)
-    with pytest.raises(SystemExit, match="no verdict for this dictionary"):
-        ac.main()
-    failed.clear()
+    refused("no verdict for this dictionary", capsys)
+
+
+def test_results_of_another_d11_are_refused(folder, monkeypatch, capsys):
     sha = {"D11": "a", "experiments/context_sweep.py": "b", "experiments/analyze_context.py": "c"}
-    at = {"d11": {"sha256": sha}}
+    run = folder.run | {"d11": {"sha256": sha}}
+    every = pd.Series({p["pid"]: p["family"] for p in TEST})
     monkeypatch.setattr(cs, "check_frozen", lambda: {"sha256": sha | {"D11": "changed"}})
     with pytest.raises(SystemExit, match="another D11"):
-        ac.approved(run | at, pd.Series(dtype=object))
-    monkeypatch.setattr(
-        cs, "check_frozen", lambda: {"sha256": sha | {"experiments/analyze_context.py": "new"}}
-    )
-    ac.approved(run | at, pd.Series({p["pid"]: p["family"] for p in ps}))
+        ac.approved(run, every)
+    new = sha | {"experiments/analyze_context.py": "new"}
+    monkeypatch.setattr(cs, "check_frozen", lambda: {"sha256": new})
+    ac.approved(run, every)
     assert "analysis file changed" in capsys.readouterr().out
 
 
 def test_whole_analysis_on_a_dev_folder(monkeypatch, tmp_path, capsys):
     """main() end to end: P by the rule on the finished pilot, refused on an unfinished one."""
     pids = ["ioi-00", "ioi-01", "sva-00", "sva-01", "factual-00", "factual-01"]
-    level = FLAT | {("exact_restore", "signed"): 0.3, ("atp_base", "signed"): 0.3}
-    level |= {(f"exact_{w}", "signed"): 0.2 for w in ("on1", "on10", "on50", "on90", "on99")}
-    c = circuits(list(level), level, 6)
+    c = circuits(list(EVERY), EVERY, 6)
     c["pid"] = c.pid.str.replace("-2", "-0")
     c = c.assign(n_cand=90, n_background=1, n_pool=40, t_x=0.0)
     for pid in pids:
@@ -793,8 +793,7 @@ def test_whole_analysis_with_more_draws(monkeypatch, tmp_path, capsys):
     """The settings promise the eight draws: read on the donor baseline, absent on zero, refused at
     another density or when the scores do not have them."""
     pids = ["ioi-00", "sva-00", "factual-00"]
-    level = FLAT | {("exact_on50x8", "signed"): 0.2, ("atp_base", "signed"): 0.3}
-    level |= {(f"exact_{w}", "signed"): 0.2 for w in ("restore", "on1", "on10", "on90", "on99")}
+    level = EVERY | {("exact_on50x8", "signed"): 0.2}
     c = circuits(list(level), level, 3).assign(n_cand=90, n_background=1, n_pool=40, t_x=0.0)
     c["pid"] = c.pid.str.replace("-2", "-0")
     c = pd.concat([c, c[c.score != "exact_on50x8"].assign(baseline="zero")])

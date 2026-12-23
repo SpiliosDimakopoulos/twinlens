@@ -18,7 +18,6 @@ class Sample:
     stratum: np.ndarray  # stratum id of each sampled node
     pi: np.ndarray  # inclusion probability of each sampled node
     strata: dict  # stratum id -> (layer, tercile, in_graph, N_h, n_h)
-    seed: int
 
     @property
     def complete(self) -> bool:
@@ -33,25 +32,22 @@ def terciles(values: np.ndarray) -> np.ndarray:
         return np.zeros(n, dtype=int)
     ranks = np.empty(n, dtype=int)
     ranks[np.argsort(values, kind="stable")] = np.arange(n)
-    return np.minimum(ranks * 3 // n, 2)
+    return ranks * 3 // n
 
 
 def stratified(
     layers: np.ndarray, acts: np.ndarray, in_graph: np.ndarray, budget: int, seed: int = 0
 ) -> Sample:
-    """Draw ``budget`` nodes without replacement, stratified by layer × activation tercile
-    (within layer) × graph membership.
+    """Draw ``budget`` nodes without replacement, stratified by layer × graph membership ×
+    activation tercile (within layer × membership).
 
     Allocation: when the budget covers every non-empty stratum, each first gets one node
     (positivity); the rest of the budget is split evenly between in-graph and out-of-graph
     nodes (when both exist), then evenly over the strata of each half, capped by what each
     stratum has left; what a capped stratum cannot use goes to the others. ``π = n_h / N_h``.
     """
-    layers, acts, in_graph = np.asarray(layers), np.asarray(acts), np.asarray(in_graph, bool)
     n = len(layers)
-    if not (len(acts) == len(in_graph) == n):
-        raise ValueError("layers, acts and in_graph must have the same length")
-    budget = int(min(max(budget, 0), n))
+    budget = min(budget, n)
     terc = np.zeros(n, dtype=int)
     for g in (False, True):
         for layer in np.unique(layers):
@@ -87,26 +83,20 @@ def stratified(
         stratum=np.asarray(sid, dtype=int)[order],
         pi=np.asarray(pi, dtype=float)[order],
         strata=strata,
-        seed=seed,
     )
 
 
 def _split(total: int, caps: list[int]) -> list[int]:
-    """Split ``total`` as evenly as possible over bins with capacities ``caps`` (water-filling).
+    """Split ``total <= sum(caps)`` as evenly as possible over bins with capacities ``caps``.
     Leftovers go to the lowest-index bins with room, so the result is deterministic."""
     out = [0] * len(caps)
-    left = min(total, sum(caps))
-    open_ = [i for i, c in enumerate(caps) if c > 0]
-    while left > 0 and open_:
-        each = max(left // len(open_), 1)
-        for i in list(open_):
-            if left == 0:
-                break
-            give = min(each, caps[i] - out[i], left)
+    while total:
+        room = [i for i, c in enumerate(caps) if out[i] < c]
+        each = max(total // len(room), 1)
+        for i in room[:total]:
+            give = min(each, caps[i] - out[i])
             out[i] += give
-            left -= give
-            if out[i] == caps[i]:
-                open_.remove(i)
+            total -= give
     return out
 
 

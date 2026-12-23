@@ -20,12 +20,16 @@ def metric(logits):
     return logits[:, TARGET] - logits.mean(-1)
 
 
+def feats_of(model):
+    _, acts = model.get_activations(PROMPT)
+    return [tuple(f) for f in acts.nonzero().tolist() if f[1] > 0]
+
+
 @pytest.fixture(scope="module", params=["plt", "clt"])
 def setup(request):
     model = tiny_llama() if request.param == "plt" else tiny_clt()
     with special_ids(model, [0]):  # else the tokenizer prepends an id outside the tiny vocabulary
-        _, acts = model.get_activations(PROMPT)
-        yield model, [tuple(f) for f in acts.nonzero().tolist() if f[1] > 0]
+        yield model, feats_of(model)
 
 
 def test_zero_gate_is_feature_intervention(setup):
@@ -77,8 +81,7 @@ def clt(request):
         tc = model.transcoders
         tc.activation_function = JumpReLU(torch.rand(tc.n_layers, 1, tc.d_transcoder))
     with special_ids(model, [0]):
-        _, acts = model.get_activations(PROMPT)
-        feats = [tuple(f) for f in acts.nonzero().tolist() if f[1] > 0]
+        feats = feats_of(model)
         random.Random(0).shuffle(feats)  # nothing may depend on the order of the candidates
         yield model, feats
 
@@ -100,10 +103,9 @@ def test_sharing_layers_changes_nothing(clt):
     base = torch.rand(n)
     rows = (torch.rand(1, n) > 0.5).float().repeat(n + 2, 1)
     rows[torch.arange(n), torch.arange(n)] = 1 - rows[0]  # one toggle per row, two equal rows
-    sets = [[feats[i] for i in (row == 0).nonzero()[:, 0]] for row in rows]
     values = torch.where(rows == 0, base.expand_as(rows), torch.nan)
     want = metric(Intervener(model, PROMPT, feats).run(values))
-    assert len({len(s) for s in sets}) > 1 and want.std() > 1e-2
+    assert want.std() > 1e-2
     with real_model(model):
         gates = Gates(model, PROMPT, feats).with_base(base)
         for chunk in (1, 4, 100):

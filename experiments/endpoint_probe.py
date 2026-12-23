@@ -116,7 +116,7 @@ def endpoints(model, p, d, chunk: int) -> tuple[pd.DataFrame, Gates]:
     n, k = len(d["every"]), d["n_on"]
     donor = Gates(model, d["tokens"], d["every"], d["corrupt"])
     clean, zero = donor.with_base(d["clean"]), donor.with_base(torch.zeros(n))
-    one, only_on = torch.ones(1, n), torch.ones(1, n)
+    one, none, only_on = torch.ones(1, n), torch.zeros(1, n), torch.ones(1, n)
     only_on[:, :k] = 0
     states, logits = [], []
 
@@ -125,13 +125,11 @@ def endpoints(model, p, d, chunk: int) -> tuple[pd.DataFrame, Gates]:
         logits.append(lg)
 
     def run(g, rows, embed=None):
-        e = None if embed is None else embed[None]
-        return torch.cat(
-            [
-                g._forward(r, embed=None if e is None else e.expand(len(r), -1, -1))
-                for r in rows.split(chunk)
-            ]
-        )
+        out = []
+        for r in rows.split(chunk):
+            e = None if embed is None else embed.expand(len(r), -1, -1)
+            out.append(g._forward(r, embed=e))
+        return torch.cat(out)
 
     def mlps(outs, embed=None):
         hooks = [(name, lambda x, hook, v=v: v.to(x.dtype)) for name, v in outs.items()]
@@ -142,8 +140,8 @@ def endpoints(model, p, d, chunk: int) -> tuple[pd.DataFrame, Gates]:
     add("clean", run(donor, one))
     add("corrupt_run", run(donor, one, d["start"]))
     add("noise_clean_active", run(donor, only_on))  # the sweep's present resample endpoint
-    add("noise_all", run(donor, 0 * one))
-    add("denoise_all", run(clean, 0 * one, d["start"]))
+    add("noise_all", run(donor, none))
+    add("denoise_all", run(clean, none, d["start"]))
     add("zero_clean_active", run(zero, only_on))
     add("mlp_noise", mlps(d["corrupt_out"]))  # clean embeddings, every MLP output corrupted
     add("mlp_denoise", mlps(d["clean_out"], d["start"]))  # the reverse: ceiling for features
@@ -187,12 +185,9 @@ def density(p, donor: Gates, k: int, chunk: int, top: int = 25) -> pd.DataFrame:
 
     out = []
     for base, g in (("donor", donor), ("zero", donor.with_base(torch.zeros(donor.n)))):
-        frozen = torch.ones(donor.n)
-        if base == "donor":
-            low = torch.zeros(donor.n)
-        else:  # features absent from the clean run stay live
-            low = frozen.clone()
-            low[:k] = 0
+        frozen, low = torch.ones(donor.n), torch.zeros(donor.n)
+        if base == "zero":
+            low[k:] = 1  # features absent from the clean run stay live
         grad = {"atp_clean": g.gradient(frozen, m), "atp_base": g.gradient(low, m)}
         for s in grad.values():
             s[low == 1] = 0
@@ -229,7 +224,8 @@ def main() -> None:
     answer_of = {}
     for p in prompts("dev", 100):  # dev holds 20 per family, so these are all possible donors
         answer_of[tuple(model.ensure_tokenized(p["prompt"]).reshape(-1).tolist())] = p["answer_id"]
-    cost, rows, waiting = {"rss_loaded": rss_gb(), "threads": torch.get_num_threads()}, [], []
+    cost = {"rss_loaded": rss_gb(), "threads": torch.get_num_threads()}
+    rows, waiting = [], []
     for p in todo:
         t = time.time()
         d = prepare(model, p, answer_of)
@@ -249,8 +245,7 @@ def main() -> None:
     t = time.time()
     before = donor.values(rows1, lambda x: x)
     cost |= {"rss_before": rss_gb(), "s_per_row": (time.time() - t) / 16}
-    tc, model.transcoders = model.transcoders, None
-    del tc
+    model.transcoders = None
     gc.collect()
     cost["rss_without_clt"] = rss_gb()
     cost["gap_without_clt"] = float((donor.values(rows1, lambda x: x) - before).abs().max())

@@ -1,12 +1,10 @@
 """Summaries of verify rows, every number with a bootstrap interval (plan rule 5).
 
 Scores are design-weighted with ``w = 1/π`` (SEMANTICS §6), so they estimate the population
-of active features, not the sample. Within one graph the bootstrap resamples intervened nodes
-inside their stratum (the design is stratified; fully sampled strata are held fixed, and
-strata with one sampled node are pooled into one block, the collapsed-strata approximation,
-since a single draw carries no within-stratum variance); across graphs, ``cluster`` names the column
-to resample by (prompt or template). One resample per replicate is shared by every size, so
-the intervals of different sizes are paired.
+of active features, not the sample. The bootstrap resamples intervened nodes inside their
+stratum. Fully sampled strata are held fixed. Strata with one sampled node are pooled into one
+block (collapsed strata), since a single draw carries no within-stratum variance. One resample
+per replicate is shared by every size, so the intervals of different sizes are paired.
 """
 
 from __future__ import annotations
@@ -31,10 +29,9 @@ def _wranks(x: np.ndarray, w: np.ndarray) -> np.ndarray:
     return out
 
 
-def _rho(x, y, w=None) -> float:
+def _rho(x, y, w) -> float:
     """Design-weighted Spearman ρ: weighted Pearson correlation of weighted mid-ranks."""
-    x, y = np.asarray(x, float), np.asarray(y, float)
-    w = np.ones(len(x)) if w is None else np.asarray(w, float)
+    x, y, w = (np.asarray(v, float) for v in (x, y, w))
     ok = np.isfinite(x) & np.isfinite(y)
     if ok.sum() < 3 or np.ptp(x[ok]) == 0 or np.ptp(y[ok]) == 0:
         return float("nan")
@@ -44,10 +41,9 @@ def _rho(x, y, w=None) -> float:
     return float(np.sum(w * rx * ry) / np.sqrt(np.sum(w * rx**2) * np.sum(w * ry**2)))
 
 
-def _sign(p, r, w=None) -> float:
+def _sign(p, r, w) -> float:
     """Design-weighted share of moving edits (|real| > MOVE) whose predicted sign is right."""
-    p, r = np.asarray(p, float), np.asarray(r, float)
-    w = np.ones(len(p)) if w is None else np.asarray(w, float)
+    p, r, w = (np.asarray(v, float) for v in (p, r, w))
     ok = np.isfinite(p) & (np.abs(r) > MOVE)
     if not ok.any():
         return float("nan")
@@ -55,10 +51,7 @@ def _sign(p, r, w=None) -> float:
 
 
 def _missed(df) -> float:
-    """Horvitz–Thompson share of Σ|real| carried by active features the graph left out; NaN
-    ("not available") when a non-empty stratum went unsampled, i.e. positivity fails."""
-    if "frame_complete" in df and not df["frame_complete"].all():
-        return float("nan")
+    """Horvitz–Thompson share of Σ|real| carried by active features the graph left out."""
     w = np.abs(df["real"].to_numpy())
     pi = df["pi"].to_numpy()
     total = horvitz_thompson(w, pi)
@@ -69,7 +62,8 @@ def _missed(df) -> float:
 def metrics(df: pd.DataFrame) -> dict:
     """Population scores; NaN when positivity fails (an unsampled non-empty stratum), since the
     sample then cannot represent the population (SEMANTICS §6)."""
-    if "frame_complete" in df and not df["frame_complete"].all():
+    n_move = int((df.real.abs() > MOVE).sum())
+    if not df.frame_complete.all():
         df = df.assign(real=np.nan)
     w = 1.0 / df.pi.to_numpy()
     on = df.in_graph.to_numpy()
@@ -82,45 +76,31 @@ def metrics(df: pd.DataFrame) -> dict:
         "sign_atp": _sign(df.pred_atp, df.real, w),
         "missed_share": _missed(df),
         "n": len(df),
-        "n_move": int((df.real.abs() > MOVE).sum()),
+        "n_move": n_move,
     }
 
 
-def _units(rows: pd.DataFrame, cluster: str | None) -> tuple[pd.Series, list[tuple]]:
-    """The resampling unit of each row, and the units grouped into the blocks resampled
-    independently: for clusters one block; for nodes one block per stratum with 1 < n_h < N_h,
-    one pooled block for the strata with n_h = 1, none for fully sampled strata (π = 1)."""
-    if cluster is not None:
-        unit = rows[cluster].astype(str)
-        return unit, [("draw", sorted(unit.unique()))]
+def _units(rows: pd.DataFrame) -> tuple[pd.Series, list[tuple]]:
+    """The node of each row, and the nodes grouped into the blocks that are resampled apart."""
     unit = rows[["layer", "pos", "feature"]].astype(str).agg("/".join, axis=1)
-    if "stratum" not in rows:
-        return unit, [("draw", sorted(unit.unique()))]
     blocks, single = [], []
     for _, d in rows.assign(_u=unit).groupby("stratum"):
         u = sorted(d["_u"].unique())
-        if "pi" in d and (d["pi"] >= 1).all():
+        if (d.pi >= 1).all():
             blocks.append(("fixed", u))
         elif len(u) == 1:
             single += u
         else:
             blocks.append(("draw", u))
     if single:
-        blocks.append(("fixed" if len(single) == 1 else "draw", single))
+        blocks.append(("draw", single))
     return unit, blocks
 
 
-def summarise(
-    rows: pd.DataFrame, cluster: str | None = None, n_boot: int = 1000, seed: int = 0
-) -> pd.DataFrame:
+def summarise(rows: pd.DataFrame, n_boot: int = 1000, seed: int = 0) -> pd.DataFrame:
     """One row per size: each metric with a 95% percentile bootstrap interval; the interval is
-    NaN when the point estimate is.
-
-    Unit of resampling: ``cluster`` if given, else the node (layer, pos, feature) within its
-    stratum."""
-    if rows.empty:
-        return pd.DataFrame()
-    unit, blocks = _units(rows, cluster)
+    NaN when the point estimate is."""
+    unit, blocks = _units(rows)
     by_unit = {u: d for u, d in rows.groupby(unit.to_numpy())}
     sizes = sorted(rows["size"].unique())
     rng = np.random.default_rng(seed)

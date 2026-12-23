@@ -45,7 +45,9 @@ jobs:
       - run: pip install "circuit-tracer==0.5.5" scipy
       - run: pip install -e . --no-deps
       - run: python -c "import circuit_tracer"
-      - run: pytest -q --timeout=900 tests/test_semantics.py tests/test_ct.py
+      - run: >-
+          pytest -q --timeout=900 tests/test_semantics.py tests/test_ct.py
+          tests/test_gates.py tests/test_verify_core.py tests/test_context_sweep.py tests/test_endpoint_probe.py
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 20

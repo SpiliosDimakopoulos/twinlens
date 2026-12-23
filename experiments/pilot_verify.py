@@ -1,9 +1,7 @@
-"""Pilot 0.5 of PLAN_VALIDATOR: what does `verify_nodes` cost on Gemma-2-2B with the 426K CLT?
+"""What does `verify_nodes` cost on Gemma-2-2B with the 426K CLT? Measures time only.
 
-    python experiments/pilot_verify.py [--n 20] [--budget 32] [--sizes 0 10] [--max-nodes 4096]
+    python experiments/pilot_verify.py [--n 20] [--budget 160] [--sizes 0 10] [--max-nodes 4096]
 
-Measures time only (seconds per graph, per edit, per AtP pass), no claims: its output decides
-whether Phase 1-3 fit the compute budget. Uses only the public circuit-tracer 0.5.5 API.
 Output: ``results/pilot_verify/<tag>/{rows.parquet,info.jsonl,summary.json}``, ``<tag>`` naming
 the config (budget, sizes, max nodes) so runs never mix; resumes per prompt within one tag.
 """
@@ -18,24 +16,17 @@ import numpy as np
 import pandas as pd
 import torch
 from common import RESULTS, ROOT
+from context_sweep import DICTS
 
 from twinlens.ct.audit import load
 from twinlens.verify.core import verify_nodes
 
-TC = "mntss/clt-gemma-2-2b-426k"
-HF_MODEL = "unsloth/gemma-2-2b"  # ungated mirror of google/gemma-2-2b
-
 
 def prompts(n: int) -> list[dict]:
     data = json.loads((ROOT / "experiments" / "prompts_external_gemma2.json").read_text("utf-8"))
-    fams = list(data["families"].items())
-    out, i = [], 0
-    while len(out) < n and any(i < len(b["prompts"]) for _, b in fams):
-        for fam, block in fams:  # round-robin over families
-            if i < len(block["prompts"]) and len(out) < n:
-                out.append({"pid": f"{fam}-{i:02d}", "family": fam, **block["prompts"][i]})
-        i += 1
-    return out
+    rows = [(i, fam, p) for fam, b in data["families"].items() for i, p in enumerate(b["prompts"])]
+    rows.sort(key=lambda r: r[0])  # stable: one prompt of each family per round
+    return [{"pid": f"{fam}-{i:02d}", "family": fam, **p} for i, fam, p in rows[:n]]
 
 
 def main() -> None:
@@ -49,17 +40,17 @@ def main() -> None:
 
     from circuit_tracer import attribute
 
-    torch.set_grad_enabled(True)
     sizes = "_".join(repr(float(s)) for s in args.sizes)
     out = RESULTS / "pilot_verify" / f"b{args.budget}_s{sizes}_m{args.max_nodes}"
     out.mkdir(parents=True, exist_ok=True)
     info_path = out / "info.jsonl"
     done = set()
     if info_path.exists():
-        done = {json.loads(x)["pid"] for x in info_path.read_text("utf-8").splitlines() if x}
+        done = {json.loads(x)["pid"] for x in info_path.read_text("utf-8").splitlines()}
 
     t = time.time()
-    model = load("google/gemma-2-2b", TC, hf_model=HF_MODEL)
+    name, tc, hf = DICTS["gemma2_clt"]
+    model = load(name, tc, hf_model=hf)
     t_load = time.time() - t
     print(f"model loaded in {t_load:.0f}s", flush=True)
 
@@ -81,7 +72,7 @@ def main() -> None:
         info.update(
             pid=p["pid"], family=p["family"], seconds_attribute=t_graph, seconds_load=t_load
         )
-        info["seconds_per_edit"] = info["seconds"]["real"] / max(info["n_edits"], 1)
+        info["seconds_per_edit"] = info["seconds"]["real"] / info["n_edits"]
         with info_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(info) + "\n")
         print(
@@ -90,7 +81,7 @@ def main() -> None:
             flush=True,
         )
 
-    infos = [json.loads(x) for x in info_path.read_text("utf-8").splitlines() if x]
+    infos = [json.loads(x) for x in info_path.read_text("utf-8").splitlines()]
     rows = pd.concat([pd.read_parquet(f) for f in sorted(out.glob("rows_*.parquet"))])
     rows.to_parquet(out / "rows.parquet")
 

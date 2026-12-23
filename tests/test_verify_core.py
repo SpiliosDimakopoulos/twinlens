@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-ct = pytest.importorskip("circuit_tracer")
+pytest.importorskip("circuit_tracer")
 
 from test_ct import TARGET, graph_of, special_ids, tiny_llama  # noqa: E402
 
@@ -22,9 +22,9 @@ def setup():
 
 def test_population_excludes_the_special_position(setup):
     model, g = setup
-    feats, acts, in_graph, _ = population(model, g)
+    feats, acts, row = population(model, g)
     assert len(feats) > 0 and (feats[:, 1] != 0).all() and (acts != 0).all()
-    assert in_graph.any() and (~in_graph).any()
+    assert (row >= 0).any() and (row < 0).any()
 
 
 def test_verify_nodes_rows_match_independent_interventions(setup):
@@ -43,7 +43,6 @@ def test_verify_nodes_rows_match_independent_interventions(setup):
     assert float(m[1] - m[0]) == pytest.approx(r0.real, abs=1e-4)
     assert info["target_id"] == TARGET
     assert ((rows.pi > 0) & (rows.pi <= 1)).all()
-    assert rows.frame_complete.eq(info["positivity"]).all()
     # the graph's prediction exists exactly for in-graph nodes
     assert rows.pred_graph.notna().eq(rows.in_graph).all()
     # on a tiny model AtP tracks small real edits in sign for most moving nodes

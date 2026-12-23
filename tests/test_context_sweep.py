@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
 import analyze_context as ac  # noqa: E402
 import context_sweep as cs  # noqa: E402
 from test_ct import PROMPT, TARGET, special_ids, tiny_clt, tiny_llama  # noqa: E402
+from test_gates import feats_of, metric  # noqa: E402
 
 from twinlens.ct.audit import real_model  # noqa: E402
 from twinlens.ct.fast import Intervener  # noqa: E402
@@ -30,13 +31,14 @@ ARGS = {
     "draws": 2,
     "sample": 5,
     "chunk": 16,
+    "more_draws": 4,
+    "more_at": "on90",
+    "greedy": 5,
+    "baselines": ["zero", "resample"],
+    "check": True,
+    "d10": None,
 }
-ARGS |= {"more_draws": 4, "more_at": "on90"}
-ARGS |= {"greedy": 5, "baselines": ["zero", "resample"], "check": True, "d10": None}
-
-
-def metric(lg):
-    return lg[:, TARGET] - lg.mean(-1)
+P = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
 
 
 @pytest.fixture(scope="module", params=["plt", "clt"])
@@ -46,14 +48,8 @@ def model(request):
         yield m
 
 
-def feats_of(model):
-    _, acts = model.get_activations(PROMPT)
-    return [tuple(f) for f in acts.nonzero().tolist() if f[1] > 0]
-
-
 def test_run_prompt(model):
-    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
-    res = cs.run_prompt(model, p | {"donors": DONORS}, SimpleNamespace(**ARGS))
+    res = cs.run_prompt(model, P | {"donors": DONORS}, SimpleNamespace(**ARGS))
     s, c = res["scores"], res["circuits"]
     assert set(s.baseline) == set(c.baseline) == {"zero", "resample"}
     num = s[[k for k in s if "x4" not in k]].select_dtypes("number")  # x4: donor baseline only
@@ -80,9 +76,8 @@ def test_run_prompt(model):
 
 def test_donor_only_features_are_background(model):
     """Off = the whole donor run; its own features are never ranked, sampled or put in a circuit."""
-    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
     args = SimpleNamespace(**ARGS | {"greedy": 0, "nominate": 1000, "sample": 1000})
-    res = cs.run_prompt(model, p | {"donors": DONORS[:1]}, args)
+    res = cs.run_prompt(model, P | {"donors": DONORS[:1]}, args)
     feats = feats_of(model)
     _, emb = activations_at(model, DONORS[0], feats[:0])
     run = cs.active_under(model, PROMPT, emb)
@@ -109,9 +104,8 @@ def test_donor_only_features_are_background(model):
 def test_circuits_and_path_scores_with_background(model):
     """Nonempty keep and remove against the reference engine, and the path score against finite
     differences on the path that moves the donor-only features too."""
-    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
     args = SimpleNamespace(**ARGS | {"greedy": 0, "nominate": 1000})
-    res = cs.run_prompt(model, p | {"donors": DONORS[:1]}, args)
+    res = cs.run_prompt(model, P | {"donors": DONORS[:1]}, args)
     s, c = (res[k].query("baseline == 'resample'") for k in ("scores", "circuits"))
     feats = feats_of(model)
     n = len(feats)
@@ -191,15 +185,13 @@ def test_greedy_approaches_the_clean_value():
 
 
 def test_run_prompt_with_a_shorter_donor(model):
-    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
-    res = cs.run_prompt(model, p | {"donors": DONORS[1:]}, SimpleNamespace(**ARGS | {"greedy": 0}))
+    res = cs.run_prompt(model, P | {"donors": DONORS[1:]}, SimpleNamespace(**ARGS | {"greedy": 0}))
     assert "greedy" not in set(res["circuits"].score)
     s = res["scores"].query("baseline == 'resample'")
     assert np.isfinite(s.select_dtypes("number").to_numpy()).all()
     # positions with no donor counterpart, and nothing changed before them, keep their activation
     gap = s[(s.pos > 0) & (s.pos <= len(PROMPT) - len(DONORS[1])) & (s.layer == 0)]
-    if DONORS[1][0] == PROMPT[0]:
-        np.testing.assert_allclose(gap.act, gap.base, rtol=1e-4, atol=1e-5)
+    np.testing.assert_allclose(gap.act, gap.base, rtol=1e-4, atol=1e-5)
     assert (s.act != s.base).any()
 
 
@@ -220,8 +212,7 @@ def test_contexts_are_paired_and_stable():
 def test_more_draws_add_one_score_and_move_nothing(model, at, monkeypatch):
     """The larger score is the mean over the first ``more_draws`` contexts of the same stream, on
     the donor baseline only; every older score, draw and circuit stays as it was."""
-    p = {"pid": "x-00", "family": "x", "prompt": PROMPT, "answer_id": TARGET, "contrast_id": 2}
-    p |= {"donors": DONORS}
+    p = P | {"donors": DONORS}
     seen, real = [], cs.marginals
 
     def spy(gates, pool, metric, contexts, chunk):
@@ -339,19 +330,15 @@ def test_unit_gradient_matches_gate_gradient_and_drop(model):
     assert (drops[3][at == 0] - clean[at == 0]).abs().max() > 1e-4
 
 
-def test_soft_cap(model):
+def test_soft_cap(model, monkeypatch):
     feats = feats_of(model)
-    old = model.cfg.output_logits_soft_cap
-    try:
-        model.cfg.output_logits_soft_cap = 3.0
-        with real_model(model):
-            gates = Gates(model, PROMPT, feats)
-            got = gates.values(torch.ones(1, len(feats)), lambda x: x)[0]
-            ref = model(PROMPT.reshape(1, -1))[0, -1]
-        torch.testing.assert_close(got, ref.detach().float(), rtol=1e-4, atol=1e-4)
-        assert got.abs().max() <= 3
-    finally:
-        model.cfg.output_logits_soft_cap = old
+    monkeypatch.setattr(model.cfg, "output_logits_soft_cap", 3.0)
+    with real_model(model):
+        gates = Gates(model, PROMPT, feats)
+        got = gates.values(torch.ones(1, len(feats)), lambda x: x)[0]
+        ref = model(PROMPT.reshape(1, -1))[0, -1]
+    torch.testing.assert_close(got, ref.detach().float(), rtol=1e-4, atol=1e-4)
+    assert got.abs().max() <= 3
 
 
 def test_align():

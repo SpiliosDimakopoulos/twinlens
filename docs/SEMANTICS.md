@@ -178,7 +178,7 @@ membership only:
   `--budget` is at least the number of non-empty strata, each stratum first gets one node; the
   rest is split evenly between in-graph and out-of-graph nodes, then evenly over the strata of
   each half, capped by stratum size (`verify.sampling.stratified`).
-  Inclusion probability `π_i = n_h / N_h`, stored per row with the seed.
+  Inclusion probability `π_i = n_h / N_h`, stored per row; the seed is in `info`.
 - Positivity: population estimates need `n_h ≥ 1` in every non-empty stratum. With a budget
   below the number of non-empty strata they are reported as not available, never computed.
 - Population totals are Horvitz–Thompson estimates `Σ_sampled |E_i| / π_i`. The *missed* share
