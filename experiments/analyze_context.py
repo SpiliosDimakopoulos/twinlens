@@ -36,6 +36,8 @@ MORE = 8  # D11: draws of the larger interior score, the first two are those of 
 WITHHELD = "no verdict: insensitive loss"
 AVERAGE = "equal on average only, not in every part"
 KINDS = ("keep", "remove")
+# D11's matched end: each half of the loss with the end whose background it is measured in
+MATCHED = {"keep": ("exact_restore", "signed"), "remove": ("exact_clean", "signed")}
 Arm = tuple[str, str]  # (score, sign)
 
 
@@ -371,6 +373,8 @@ def report_d11(
     raw = raw[raw.baseline == baseline]
     todo = contrasts(where, more)
     arms = list(dict.fromkeys(x for pair in todo.values() for x in pair))
+    if where:
+        arms += [x for x in MATCHED.values() if x not in arms]
     why = status(raw, run, arms)
     print(f"\nD11, {baseline}, context {where or 'UNREADABLE: no primary verdict'}")
     for word, g in why.groupby(why):
@@ -403,6 +407,11 @@ def report_d11(
         for k in KINDS:
             d[f"context, {k}"] = kinds[k]["context"]
             both[f"context, {k}"] = (lost[x][k] & lost[y][k]).to_numpy().mean()
+            kinds[k]["matched end"] = (loss[MATCHED[k]][k] - loss[y][k]).mean(axis=1)
+        d["matched end"] = (kinds["keep"]["matched end"] + kinds["remove"]["matched end"]) / 2
+        both["matched end"] = np.mean(
+            [(lost[MATCHED[k]][k] & lost[y][k]).to_numpy().mean() for k in KINDS]
+        )
     alone = ("context", CONTROL)
     print(f"\nHolm over {len(set(d) - set(alone))} secondary contrasts")
     split = parts(d, kinds, boot)

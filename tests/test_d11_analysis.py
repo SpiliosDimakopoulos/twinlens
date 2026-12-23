@@ -55,7 +55,8 @@ def circuits(arms, level, n=30, **ends):
 
 
 def arms_of(where="on50", more=False):
-    return list(dict.fromkeys(x for p in ac.contrasts(where, more).values() for x in p))
+    pairs = [*ac.contrasts(where, more).values(), ac.MATCHED.values()]
+    return list(dict.fromkeys(x for p in pairs for x in p))
 
 
 ARMS = arms_of()
@@ -298,12 +299,12 @@ def test_graph_and_more_draws_are_secondary_contrasts(capsys):
     arms = arms_of(more=True)
     level = FLAT | {("graph_total", "signed"): 0.1, ("exact_on50x8", "signed"): 0.3}
     out = report(circuits(arms, level), capsys, more=True)
-    assert "Holm over 8 secondary" in out
+    assert "Holm over 9 secondary" in out
     assert line(out, "graph").split()[-2:-1] == ["matters"]  # above 0: the graph is better
     assert float(line(out, "graph").split()[1]) == pytest.approx(0.1)
     assert line(out, "more draws").split()[-2] == "opposite"  # 8 draws lose more than the ends
     short = report(circuits(arms, level), capsys)  # the zero baseline and the first pilot
-    assert "Holm over 7 secondary" in short and "more draws" not in short
+    assert "Holm over 8 secondary" in short and "more draws" not in short
     assert "more draws" not in ac.contrasts(None, True) and len(ac.contrasts(None, True)) == 6
     gone = circuits(ARMS, FLAT)
     with pytest.raises(SystemExit, match="no prompt left"):  # promised and not there
@@ -317,7 +318,7 @@ def test_unsigned_graph_is_beside_the_contrasts_and_not_in_holm(capsys):
     raw = circuits(arms, FLAT | {("graph_influence", "abs"): 0.05})
     raw = raw[~((raw.pid == "ioi-20") & (raw.score == "graph_influence"))]
     out = report(raw, capsys)
-    assert "included: 30" in out and "Holm over 7" in out
+    assert "included: 30" in out and "Holm over 8" in out
     row = out.split("not tested")[1].splitlines()[2].split()
     assert [float(v) for v in row[-4:]] == pytest.approx([29, 0.15, 0.15, 0.15])
 
@@ -420,13 +421,28 @@ def test_context_on_each_half_is_tested(capsys):
     assert "matters" in line(out, "context, keep")
     assert "opposite" in line(out, "context, remove")
     split = out.split("parts of each contrast")[1].split("by family")[0]
-    assert split.count("keep") == split.count("context, keep") + 7  # its own row, families only
+    assert split.count("keep") == split.count("context, keep") + 7 + 1  # its own row, families only
     # every remove loss at the cap: lost for the remove contrast, half for the whole, none for keep
     raw = circuits(ARMS, level)
     raw.loc[(raw.kind == "remove") & raw.score.isin(["exact_ends", "exact_on50"]), "m"] = 9
     out = report(raw, capsys)
     lost = [float(line(out, f"context{x}").split()[-1]) for x in (" ", ", keep", ", remove")]
     assert lost == [0.5, 0, 1] and ac.WITHHELD in line(out, "context, remove")
+
+
+def test_matched_end_takes_each_half_from_its_own_end(capsys):
+    level = dict.fromkeys(ARMS, 0.4) | {("random", "abs"): 0.9}
+    raw = circuits(ARMS, level)
+    raw = moved(raw, ("exact_restore", "signed"), lambda f, k: -0.2 if k == "keep" else 0.5)
+    raw = moved(raw, ("exact_clean", "signed"), lambda f, k: -0.1 if k == "remove" else 0.5)
+    out = report(raw, capsys)
+    row = line(out, "matched end")
+    assert "opposite" in row and abs(float(row.split()[2]) + 0.15) < 0.02
+    split = out.split("parts of each contrast")[1].split("matched end")[1].splitlines()
+    assert abs(float(split[3].split()[1]) + 0.2) < 0.02  # keep
+    assert abs(float(split[4].split()[1]) + 0.1) < 0.02  # remove
+    gone = raw[~((raw.score == "exact_restore") & (raw.pid == "ioi-20"))]
+    assert "missing circuit: 1 ['ioi-20']" in report(gone, capsys)
 
 
 def test_parts_are_corrected_and_need_the_margin():
@@ -625,7 +641,7 @@ def test_a_subsample_is_judged_on_its_own_prompts(monkeypatch, tmp_path, capsys)
     capsys.readouterr()
     ac.main()
     out = capsys.readouterr().out
-    assert "Holm over 8" in out  # and a test run without the eight draws never gets five
+    assert "Holm over 9" in out  # and a test run without the eight draws never gets five
     (tmp_path / "run_0of12.json").write_text(json.dumps(run | {"more_draws": None}))
     with pytest.raises(SystemExit, match="not the run D11 approves"):
         ac.main()
@@ -696,9 +712,9 @@ def test_whole_analysis_with_more_draws(monkeypatch, tmp_path, capsys):
         return capsys.readouterr().out
 
     out = main("--where", "on50")
-    assert "Holm over 8" in out and "ends, on50x8" in out and "included: 3" in out
+    assert "Holm over 9" in out and "ends, on50x8" in out and "included: 3" in out
     out = main("--where", "on50", "--baseline", "zero")
-    assert "Holm over 7" in out and "ends, on50x8" not in out and "included: 3" in out
+    assert "Holm over 8" in out and "ends, on50x8" not in out and "included: 3" in out
     for args, new in ((("--where", "on10"), {}), (("--where", "on50"), {"more_draws": 4})):
         with pytest.raises(SystemExit, match="not 8 at"):
             main(*args, **new)
