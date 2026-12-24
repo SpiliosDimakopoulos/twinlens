@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
 import analyze_context as ac  # noqa: E402
 import context_sweep as cs  # noqa: E402
+import figures_context as fc  # noqa: E402
 
 
 def frame(values, fams=("ioi", "sva", "factual")):
@@ -298,6 +299,18 @@ def test_report_reads_the_planted_effects(capsys):
     assert "no difference worth having" in line(out, "context, one end")
     src = ac.sources()
     assert src["ioi-20"] == "ioi-20" and "blimp" in src["sva-20"] and len(src) == 153
+
+
+def test_figures_read_the_printed_report(capsys):
+    level = FLAT | {("exact_on50", "signed"): 0.1}
+    raw = circuits(ARMS, level)
+    raw.loc[raw.pid == "ioi-21", "full_m"] = 0.1
+    out = report(raw, capsys)
+    t = fc.verdicts(out)
+    assert t.verdict["context"] == "matters" and t["mean"]["context"] == pytest.approx(0.1)
+    assert t.verdict["cheap"] == "no difference worth having" and len(t) == 12
+    c = fc.included(out, raw)
+    assert "ioi-21" not in set(c.pid) and c.pid.nunique() == 29
 
 
 def test_graph_and_more_draws_are_secondary_contrasts(capsys):
