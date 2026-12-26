@@ -668,3 +668,13 @@ form of the rules. All dev verdicts come from 5 prompts and only show that the c
  "revisions": {"gemma2_clt": {"mntss/clt-gemma-2-2b-426k": "b1e9ab376d07c90d780bf20b5fb1a0c89bd0f5e7", "unsloth/gemma-2-2b": "25319945f7fd83b8b903e12081777b7eef2ba993"}, "gemma2_plt": {"mwhanna/gemma-scope-transcoders": "3412e19be8f72d47f8683cb92028a46513222b2b", "unsloth/gemma-2-2b": "25319945f7fd83b8b903e12081777b7eef2ba993"}},
  "libs": {"torch": "2.9.1+cpu", "circuit-tracer": "0.5.5", "transformer-lens": "3.9.0", "transformers": "5.27.1", "numpy": "2.5.5"}}
 ```
+
+## D11b. After the lock
+
+**26 December 2026, other machines.** The two rented servers were stopped on 26 December, 00:09 UTC, to save money: 53 of 93 prompts of the CLT run and
+47 of 93 of the PLT run were done. No loss of the test split had been read, by a person or by the analysis. The missing prompts run on free compute (Kaggle
+CPU notebooks, or Modal within its free monthly credit), with the same sweep code, settings, seeds, model revisions and library versions. The prompt that was
+running at the stop is computed again from the start. A new kind of machine is used only after it has computed one finished prompt of each dictionary again
+and every score and loss equals the saved one within 1e-4 of the column's largest value (at least 1); that comparison prints gaps only, and the saved
+result is the one that stays. Prompts run alone or in other shards than the twelve; this changes no number, because each prompt has its own seeds.
+
