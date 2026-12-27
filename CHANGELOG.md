@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-28)
+
+- `pip install twinlens` works again: tokenizers is held below 1.0, which removed calls the GPT-2 twin uses.
+- New `twinlens audit-graph` command: checks a circuit-tracer graph against attribution patching and real ablations.
 
 - **Correction (24 Nov 2026).** The attribution-patching baseline of 1.1.0 and 1.2.0 cut every path through later MLPs. With the correct gradient, attribution patching predicts the edits far better than any graph: ρ 0.95 on GPT-2 (Fix B: 0.53), 0.96 and 0.94 on Gemma-2-2B (PLT and CLT). See the correction at the top of the report.
 - Fixes: induction score off by one, patch metrics at non-last positions (#2), per-cell attribution, strict JSON in the CLI and experiments, stable trust sigmoid, checked downloads, WebSocket input validation, loopback-only compose ports.

@@ -27,11 +27,10 @@ transcoders) and 17,466 (cross-layer transcoder) on Gemma-2-2B:
    so a graph cannot be validated by looking at the graph alone.
 
 So the useful question is not "is this graph right?" but "which of its claims survive a real
-intervention?". The next version of TwinLens answers it as a tool: `twinlens verify` (check a
-circuit-tracer graph against real interventions) and `twinlens bench` (score transcoders and cheap
-predictors across intervention sizes). Both are in development.
+intervention?". TwinLens answers it for GPT-2 prompts (`twinlens audit`) and for
+[circuit-tracer](https://github.com/decoderesearch/circuit-tracer) graphs (`twinlens audit-graph`).
 
-![IOI: the attribution graph predicts the edit lowers log p(Mary) by 8.1; GPT-2 actually raises it by 0.23; the graph with the fix predicts +0.32](docs/screenshots/hero.png)
+![IOI: the attribution graph predicts the edit lowers log p(Mary) by 8.1; GPT-2 actually raises it by 0.23; the graph with the fix predicts +0.32](https://raw.githubusercontent.com/SpiliosDimakopoulos/twinlens/main/docs/screenshots/hero.png)
 
 *In the IOI prompt above, today's attribution graph predicts that switching off one feature
 lowers log p("Mary") by 8.1 nats. GPT-2 actually raises it by 0.23. The same linear
@@ -76,11 +75,23 @@ Today's graph is off on 3 of 8 edges; with the fix, 0 of 8.
 
 Add `--json` for machine-readable output and `--top 20` for more arrows.
 
+**On a circuit-tracer graph:**
+
+```bash
+pip install "twinlens[ct] @ git+https://github.com/SpiliosDimakopoulos/twinlens"
+twinlens audit-graph "The Colosseum is located in the city of"
+```
+
+It builds the graph with circuit-tracer (by default Gemma-2-2B and its cross-layer transcoder, a
+large download that needs far more memory than GPT-2), compares every feature's predicted effect
+with attribution patching, then ablates the top features for real and marks the ones whose sign the
+graph gets wrong. `--model` and `--transcoders` choose another pair.
+
 ## Results
 
 From 8,064 edits on GPT-2 small (56 prompts, 8 task families), with replications on Qwen3-0.6B
 and Gemma-2-2B. Full write-up: [report](https://spiliosdimakopoulos.github.io/twinlens/report/)
-([PDF](docs/TwinLens_report.pdf)).
+([PDF](https://github.com/SpiliosDimakopoulos/twinlens/blob/main/docs/TwinLens_report.pdf)).
 
 | GPT-2 small | today's graph | diagnosis graph (Fix B) | gradient through real GPT-2 |
 |---|---|---|---|
@@ -128,7 +139,7 @@ and Gemma-2-2B. Full write-up: [report](https://spiliosdimakopoulos.github.io/tw
   D10 result the PR was closed without merging on 2 Dec 2026.
 
 <p>
-  <img src="experiments/figures/F5_fix.png" width="100%" alt="Keeping two derivatives makes the linear graph as faithful as the nonlinear twin">
+  <img src="https://raw.githubusercontent.com/SpiliosDimakopoulos/twinlens/main/experiments/figures/F5_fix.png" width="100%" alt="Keeping two derivatives makes the linear graph as faithful as the nonlinear twin">
 </p>
 
 ## Limitations
@@ -147,14 +158,14 @@ Details and the remaining caveats are in §5 of the [report](https://spiliosdima
 ## How it works
 
 GPT-2 runs on a ~250-line PyTorch implementation with hook points
-([`twinlens/core/gpt2.py`](twinlens/core/gpt2.py)); its logits match Hugging Face to 7×10⁻⁵.
+([`twinlens/core/gpt2.py`](https://github.com/SpiliosDimakopoulos/twinlens/blob/main/twinlens/core/gpt2.py)); its logits match Hugging Face to 7×10⁻⁵.
 Before measuring anything new it reproduces known GPT-2 circuits (induction heads, the IOI name
 movers, the sites of factual recall), each pinned as a test. MLPs are replaced by the
 transcoders of Dunefsky, Chlenski & Nanda (2024) plus a fixed error term, and five twin levels
 switch one part of the real model back on at a time, so every gap is attributed to its source.
 
 Weights and transcoders are memory-mapped, so the whole system runs in 0.82 GB of RAM on a
-laptop CPU ([`DECISIONS.md`](DECISIONS.md)):
+laptop CPU ([`DECISIONS.md`](https://github.com/SpiliosDimakopoulos/twinlens/blob/main/DECISIONS.md)):
 
 | CPU latency (Ryzen 7 5700U, 15 tokens) | |
 |---|---|
@@ -204,4 +215,4 @@ paper/         the technical report
 
 ## Contributing
 
-Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). MIT licence.
+Issues and pull requests are welcome; see [CONTRIBUTING.md](https://github.com/SpiliosDimakopoulos/twinlens/blob/main/CONTRIBUTING.md). MIT licence.
