@@ -48,7 +48,7 @@ precomputed GPT-2 runs. Click a dot in the graph and compare each prediction wit
 
 ```bash
 pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU build, ~200 MB
-pip install "twinlens @ git+https://github.com/SpiliosDimakopoulos/twinlens"
+pip install "twinlens>=1.3"
 twinlens audit "When Mary and John went to the store, John gave a drink to"
 ```
 
@@ -78,7 +78,7 @@ Add `--json` for machine-readable output and `--top 20` for more arrows.
 **On a circuit-tracer graph:**
 
 ```bash
-pip install "twinlens[ct] @ git+https://github.com/SpiliosDimakopoulos/twinlens"
+pip install "twinlens[ct]>=1.3"
 twinlens audit-graph "The Colosseum is located in the city of"
 ```
 
@@ -164,7 +164,7 @@ movers, the sites of factual recall), each pinned as a test. MLPs are replaced b
 transcoders of Dunefsky, Chlenski & Nanda (2024) plus a fixed error term, and five twin levels
 switch one part of the real model back on at a time, so every gap is attributed to its source.
 
-Weights and transcoders are memory-mapped, so the whole system runs in 0.82 GB of RAM on a
+Weights and transcoders are memory-mapped, so the GPT-2 twin runs in 0.82 GB of RAM on a
 laptop CPU ([`DECISIONS.md`](https://github.com/SpiliosDimakopoulos/twinlens/blob/main/DECISIONS.md)):
 
 | CPU latency (Ryzen 7 5700U, 15 tokens) | |
