@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 (2026-12-28)
+## 1.3.0 (2026-12-27)
 
 - `pip install twinlens` works again: tokenizers is held below 1.0, which removed calls the GPT-2 twin uses.
 - New `twinlens audit-graph` command: checks a circuit-tracer graph against attribution patching and real ablations.
