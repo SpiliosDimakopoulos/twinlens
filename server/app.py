@@ -57,7 +57,7 @@ WS_ORIGINS = {DEV_ORIGIN, "http://localhost:8000", "http://127.0.0.1:8000"}
 # A public deployment (e.g. a Hugging Face Space) adds its own origin, comma-separated.
 WS_ORIGINS |= {o.strip() for o in os.environ.get("TWINLENS_WS_ORIGINS", "").split(",") if o.strip()}
 
-app = FastAPI(title="TwinLens", version="1.2.0")
+app = FastAPI(title="TwinLens", version="1.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
