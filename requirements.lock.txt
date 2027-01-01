@@ -76,7 +76,7 @@ matplotlib==3.11.2
     # via
     #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
-mpmath==1.4.1
+mpmath==1.3.0
     # via sympy
 networkx==3.7
     # via torch
