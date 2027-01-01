@@ -26,7 +26,6 @@ cycler==0.12.1
     # via matplotlib
 fastapi==0.170.1
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 filelock==4.7.0
     # via
@@ -51,11 +50,9 @@ httptools==0.9.0
     # via uvicorn
 httpx==0.29.0
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 huggingface-hub==0.36.2
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
     #   tokenizers
     #   transformers
@@ -74,7 +71,6 @@ markupsafe==3.0.4
     # via jinja2
 matplotlib==3.11.2
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 mpmath==1.3.0
     # via sympy
@@ -82,7 +78,6 @@ networkx==3.7
     # via torch
 numpy==2.4.6
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
     #   contourpy
     #   matplotlib
@@ -97,7 +92,6 @@ packaging==26.4
     #   transformers
 pandas==2.3.3
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 pillow==13.0.0
     # via matplotlib
@@ -105,15 +99,12 @@ pluggy==1.7.0
     # via pytest
 psutil==6.1.1
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
-pyarrow==23.0.1
+pyarrow==26.0.1
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 pydantic==2.14.4
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
     #   fastapi
 pydantic-core==2.50.5
@@ -124,7 +115,6 @@ pyparsing==3.3.4
     # via matplotlib
 pytest==9.2.0
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
     #   pytest-timeout
 pytest-timeout==2.4.0
@@ -150,13 +140,11 @@ requests==2.34.2
     #   transformers
 ruff==0.17.8
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 safetensors==0.8.0
     # via transformers
 scipy==1.17.1
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 setuptools==84.2.1
     # via torch
@@ -166,12 +154,10 @@ sympy==1.14.0
     # via torch
 tokenizers==0.22.1
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
     #   transformers
 torch==2.16.0+cpu
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 tqdm==4.70.2
     # via
@@ -179,7 +165,6 @@ tqdm==4.70.2
     #   transformers
 transformers==4.57.6
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 typing-extensions==4.16.0
     # via
@@ -203,7 +188,6 @@ urllib3==2.8.1
     # via requests
 uvicorn==0.58.0
     # via
-    #   -c C:/Users/USER/claude_personal/.claude/jobs/ae4f4849/tmp/constraints.txt
     #   twinlens (pyproject.toml)
 uvloop==0.24.0
     # via uvicorn
