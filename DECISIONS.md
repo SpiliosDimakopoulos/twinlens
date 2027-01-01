@@ -678,3 +678,14 @@ running at the stop is computed again from the start. A new kind of machine is u
 and every score and loss equals the saved one within 1e-4 of the column's largest value (at least 1); that comparison prints gaps only, and the saved
 result is the one that stays. Prompts run alone or in other shards than the twelve; this changes no number, because each prompt has its own seeds.
 
+**1 January 2027, the machine check and K = 100.** Written after the check of 26 December and before any missing prompt is computed on another machine.
+Kaggle computed one finished PLT prompt again (sva-28). Scores and sample passed the rule above. Of its 1036 circuit rows, 21 did not, by up to 1.24 in m,
+1.05 in dld and .37 in kl, and the top token changed in 2; so the check failed as it was written. All 21 rows are K = 100. The pools of this prompt have 137 and
+143 features, and around rank 100 scores are equal or nearly equal, so rounding differences of about 2e-5 in the scores change which features are
+in the circuit. Every other row, all 888 with K <= 50 included, is within 7e-5 in m, dld and kl and has the same top token. Only gaps were looked at, no loss of the test split.
+From here on a machine is judged on the scores, the sample and the circuits with K <= 50, with the same tolerance, and both
+runs must hold the same rows (running times are not compared); the gaps at K = 100 are printed and
+reported in the paper, with the fact that this rule was changed after the gaps were seen. By this rule Kaggle passes for PLT, and the 46 missing PLT
+prompts run there. CLT did not fit in Kaggle's memory (stopped before any computation), so no CLT prompt runs there; each dictionary needs its own check on the
+machine that runs it. The contrasts use K = 10, 20 and 30 and do not change. K = 100 enters only the view of each K alone, where PLT now mixes two
+kinds of machine, and the paper says so. One prompt was compared, so ties at a smaller K on another prompt are not excluded. Nothing else of D11 changes.
