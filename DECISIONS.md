@@ -689,3 +689,10 @@ reported in the paper, with the fact that this rule was changed after the gaps w
 prompts run there. CLT did not fit in Kaggle's memory (stopped before any computation), so no CLT prompt runs there; each dictionary needs its own check on the
 machine that runs it. The contrasts use K = 10, 20 and 30 and do not change. K = 100 enters only the view of each K alone, where PLT now mixes two
 kinds of machine, and the paper says so. One prompt was compared, so ties at a smaller K on another prompt are not excluded. Nothing else of D11 changes.
+
+**2 January 2027, CLT on Modal, and PLT is opened first.** Written before any loss of the test split was read. Modal computed one finished CLT prompt
+again (sva-28) on 1 January, before the missing ones: scores, sample and every circuit row, the 148 with K = 100 included, are within the tolerance. By the rule
+above Modal passes for CLT, and the 40 missing CLT prompts run there. 36 of them are done; four (indices 81, 83, 90 and 91) wait for the free credit of
+February, for cost only: none of them was started, so this is no failed attempt. They will run with the sweep code of commit 69b27cc, like the others.
+The PLT run is opened when its 93 prompts are there, as D11 says for each dictionary, so before the last four CLT prompts are computed. Nothing in D11, the sweep
+or the analysis is changed after that because of what PLT shows, and CLT is not opened before it is complete.
